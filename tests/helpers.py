@@ -6,16 +6,21 @@ Provides common functionality used across multiple test modules:
 - Test program creation
 - Response validation
 - Fresh copies of fixture binaries for import
+- Waiting for background analysis jobs
 """
 
 from pathlib import Path
 from typing import Dict, Any, Optional
 import asyncio
 import atexit
+import json
 import shutil
 import tempfile
+import time
 import uuid
 import zipfile
+
+import pytest
 
 
 def make_mcp_request(
@@ -313,3 +318,36 @@ def fresh_fixture_copy(fixture: Path) -> str:
         copy = _fixture_copies_dir / f"{fixture.stem}_{token}{fixture.suffix}"
         shutil.copyfile(fixture, copy)
     return str(copy)
+
+
+async def poll_analysis_to_terminal(client, job_id, deadline_seconds=600):
+    """Poll a background analysis job until it reaches a terminal state.
+
+    analyze-program only waits inline for waitSeconds; a slower analysis comes
+    back as {status: running, jobId} and keeps going in the background.
+    """
+    deadline = time.monotonic() + deadline_seconds
+    since = 0
+    last = None
+    while time.monotonic() < deadline:
+        result = await client.call_tool(
+            "analysis-status",
+            arguments={
+                "jobId": job_id,
+                "waitSeconds": 5,
+                "sinceLogSeq": since,
+                "maxLogEntries": 500,
+            },
+        )
+        assert result is not None and result.content, "analysis-status: empty result"
+        text = result.content[0].text
+        assert not getattr(result, "is_error", False), f"analysis-status failed: {text}"
+        last = json.loads(text)
+        since = last.get("logCursor", since)
+        if last.get("status") in {"completed", "failed", "cancelled", "timed_out"}:
+            if not last.get("truncated"):
+                return last
+    pytest.fail(
+        f"Analysis job {job_id} did not reach a terminal state within "
+        f"{deadline_seconds}s; last payload: {last!r}"
+    )

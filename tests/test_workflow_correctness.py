@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.helpers import fresh_fixture_copy
+from tests.helpers import fresh_fixture_copy, poll_analysis_to_terminal
 
 pytestmark = [
     pytest.mark.e2e,
@@ -69,7 +69,8 @@ async def _import_and_analyze(client, fixture_name: str = "test_arm64") -> str:
     Imports without analyzeAfterImport, then explicitly runs analyze-program
     with forceFullAnalysis=true. This guarantees that the Mach-O symbol-table
     analyzer has applied function symbols, rather than relying on whatever
-    subset analyzeAfterImport happened to run.
+    subset analyzeAfterImport happened to run. If the analysis outlasts
+    analyze-program's inline wait, poll the job until it finishes.
     """
     fixture = _validate_fixture(fixture_name)
     result = await client.call_tool(
@@ -100,6 +101,13 @@ async def _import_and_analyze(client, fixture_name: str = "test_arm64") -> str:
     assert analyze_result is not None, "analyze-program returned None — server unreachable?"
     assert not getattr(analyze_result, "is_error", False), (
         f"analyze-program failed: {_result_text(analyze_result)}"
+    )
+    analyze_data = json.loads(analyze_result.content[0].text)
+    if analyze_data.get("status") == "running":
+        # Past the inline wait (a busy runner); the job is still going.
+        analyze_data = await poll_analysis_to_terminal(client, analyze_data["jobId"])
+    assert analyze_data.get("status") == "completed", (
+        f"analysis did not complete: {analyze_data!r}"
     )
     return program_path
 

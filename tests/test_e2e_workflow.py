@@ -28,7 +28,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from tests.helpers import fresh_fixture_copy
+from tests.helpers import fresh_fixture_copy, poll_analysis_to_terminal
 
 # Mark all tests in this file
 pytestmark = [
@@ -317,32 +317,6 @@ async def _dump_project_file_annotations(client, target_program_path, project_fi
             os.remove(dump_path)
         except OSError:
             pass
-
-
-async def _poll_analysis_to_terminal(client, job_id, deadline_seconds=600):
-    """Poll a background analysis job until it reaches a terminal state."""
-    deadline = time.monotonic() + deadline_seconds
-    since = 0
-    last = None
-    while time.monotonic() < deadline:
-        result = await client.call_tool(
-            "analysis-status",
-            arguments={
-                "jobId": job_id,
-                "waitSeconds": 5,
-                "sinceLogSeq": since,
-                "maxLogEntries": 500,
-            },
-        )
-        last = _tool_payload(result, "analysis-status")
-        since = last.get("logCursor", since)
-        if last.get("status") in {"completed", "failed", "cancelled", "timed_out"}:
-            if not last.get("truncated"):
-                return last
-    pytest.fail(
-        f"Analysis job {job_id} did not reach a terminal state within "
-        f"{deadline_seconds}s; last payload: {last!r}"
-    )
 
 
 class TestE2EWorkflow:
@@ -994,7 +968,7 @@ class TestE2EWorkflow:
         if analyze_data.get("status") == "running":
             job_id = analyze_data.get("jobId")
             assert job_id, f"running analysis without a jobId: {analyze_data!r}"
-            analyze_data = await _poll_analysis_to_terminal(client, job_id)
+            analyze_data = await poll_analysis_to_terminal(client, job_id)
             assert analyze_data.get("status") == "completed", (
                 f"analysis did not complete: {analyze_data!r}"
             )

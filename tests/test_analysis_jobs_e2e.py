@@ -339,7 +339,9 @@ class TestDefaultSnapshotConfiguration:
                     "folder, TaskMonitor.DUMMY)\n"
                     "print('COPY_PATH=' + copy.getPathname())\n"
                 ),
-                "timeoutSeconds": 30,
+                # Copying a whole program database can pass 30 s on a busy
+                # macOS runner; 60 s is run-script's default.
+                "timeoutSeconds": 60,
             },
         )
         create_data = _parse(create, "run-script create user baselines")

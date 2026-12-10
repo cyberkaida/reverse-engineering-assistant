@@ -729,6 +729,8 @@ class TestE2EWorkflow:
             f"unexpected stdout: {address_data['stdout']!r}"
         )
         addresses = address_data["stdout"].split(marker, 1)[1].split()[0].split(",")
+        # Scripts print addresses as bare hex; tools refuse bare digits as ambiguous.
+        addresses = [f"0x{address}" for address in addresses]
         assert len(addresses) == 3, (
             "fixture analysis produced fewer than three function entry points: "
             f"{addresses!r}"
@@ -1021,7 +1023,8 @@ class TestE2EWorkflow:
                     "set-bookmark",
                     arguments={
                         "programPath": program_path,
-                        "addressOrSymbol": address,
+                        # Scripts print bare hex; tools refuse bare digits as ambiguous.
+                        "addressOrSymbol": f"0x{address}",
                         "type": "Note",
                         "category": "RaceRegression",
                         "comment": f"race regression bookmark {index}",

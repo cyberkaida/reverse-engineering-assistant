@@ -165,7 +165,8 @@ public class ImportExportToolProvider extends AbstractToolProvider {
             List<Function> matchingImports = findImportsByName(program, importName, libraryName);
             if (matchingImports.isEmpty()) {
                 return createErrorResult("Import not found: " + importName +
-                    (libraryName != null ? " in " + libraryName : ""));
+                    (libraryName != null ? " in " + libraryName : "") + "." +
+                    importNotFoundHint(program, importName));
             }
 
             // Build thunk map once for efficiency: external function -> thunks pointing to it
@@ -329,6 +330,68 @@ public class ImportExportToolProvider extends AbstractToolProvider {
         });
 
         return exports;
+    }
+
+    /** Most similar imports an "Import not found" error lists. */
+    private static final int MAX_SIMILAR_IMPORTS = 5;
+
+    /** A name shorter than this is matched whole only. */
+    private static final int MIN_CONTAINED_IMPORT_LENGTH = 4;
+
+    /**
+     * What to say after "Import not found": imports whose names resemble the one
+     * asked for, each with its library, and where the full list is.
+     *
+     * Names are compared without case, leading underscores (Mach-O
+     * {@code _printf}), a trailing A or W, and a trailing Ex, so
+     * {@code CreateFileA} finds {@code CreateFileW} and {@code ShellExecuteA}
+     * finds {@code ShellExecuteExW}. An import of the same name in another
+     * library is listed too, which answers a wrong {@code libraryName}.
+     */
+    static String importNotFoundHint(Program program, String importName) {
+        String wanted = importKey(importName);
+        Map<String, Integer> scores = new java.util.LinkedHashMap<>();
+        FunctionIterator externalFunctions = program.getFunctionManager().getExternalFunctions();
+        while (externalFunctions.hasNext()) {
+            Function func = externalFunctions.next();
+            String key = importKey(func.getName());
+            int score;
+            if (key.equals(wanted)) {
+                score = 0;
+            } else if (wanted.length() >= MIN_CONTAINED_IMPORT_LENGTH && key.contains(wanted)) {
+                score = 1 + key.length() - wanted.length();
+            } else {
+                continue;
+            }
+            ExternalLocation location = func.getExternalLocation();
+            String library = location != null ? location.getLibraryName() : null;
+            scores.putIfAbsent(func.getName() + (library != null ? " (" + library + ")" : ""), score);
+        }
+        List<String> names = new ArrayList<>(scores.keySet());
+        names.sort(java.util.Comparator.<String>comparingInt(scores::get)
+            .thenComparing(java.util.Comparator.naturalOrder()));
+        if (names.size() > MAX_SIMILAR_IMPORTS) {
+            names = names.subList(0, MAX_SIMILAR_IMPORTS);
+        }
+        StringBuilder hint = new StringBuilder();
+        if (!names.isEmpty()) {
+            hint.append(" Imports with similar names: ").append(String.join(", ", names)).append(".");
+        }
+        hint.append(" list-imports shows every import; an API the program looks up at run time" +
+            " is not an import.");
+        return hint.toString();
+    }
+
+    private static String importKey(String name) {
+        String key = name.replaceAll("^_+", "");
+        if (key.length() > 1 && (key.endsWith("A") || key.endsWith("W")) &&
+                Character.isLowerCase(key.charAt(key.length() - 2))) {
+            key = key.substring(0, key.length() - 1);
+        }
+        if (key.length() > 2 && key.endsWith("Ex")) {
+            key = key.substring(0, key.length() - 2);
+        }
+        return key.toLowerCase(java.util.Locale.ROOT);
     }
 
     private List<Function> findImportsByName(Program program, String importName, String libraryName) {

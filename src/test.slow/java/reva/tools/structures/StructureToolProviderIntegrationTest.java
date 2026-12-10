@@ -529,6 +529,14 @@ public class StructureToolProviderIntegrationTest extends RevaIntegrationTestBas
         return null;
     }
 
+    private static com.fasterxml.jackson.databind.JsonNode parseJson(String text) {
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(text);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new AssertionError("not JSON: " + text, e);
+        }
+    }
+
     private ghidra.program.model.address.Address addr(long offset) {
         return program.getAddressFactory().getDefaultAddressSpace().getAddress(offset);
     }
@@ -625,6 +633,103 @@ public class StructureToolProviderIntegrationTest extends RevaIntegrationTestBas
                 program.getListing().getInstructionAt(addr(0x01000a04L)));
             assertEquals("the data before it must survive", "dword",
                 program.getListing().getDataAt(addr(0x01000a00L)).getDataType().getName());
+        });
+    }
+
+    @Test
+    public void testApplyStructureReportsWhatItReplaced() throws Exception {
+        createPairStructureOverTwoDwords(0x01000b00L);
+        int txId = program.startTransaction("Label the second item");
+        try {
+            program.getSymbolTable().createLabel(addr(0x01000b04L), "g_counter",
+                ghidra.program.model.symbol.SourceType.USER_DEFINED);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "pair_t");
+            args.put("addressOrSymbol", "0x01000b00");
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            String text = ((TextContent) result.content().get(0)).text();
+            assertFalse(text, result.isError());
+            com.fasterxml.jackson.databind.JsonNode replaced =
+                parseJson(text).get("replaced");
+            assertNotNull("result should list replaced data: " + text, replaced);
+            assertEquals(2, replaced.size());
+            assertEquals("0x01000b00", replaced.get(0).get("address").asText());
+            assertEquals("dword", replaced.get(0).get("dataType").asText());
+            assertFalse(replaced.get(0).has("label"));
+            assertEquals("0x01000b04", replaced.get(1).get("address").asText());
+            assertEquals("g_counter", replaced.get(1).get("label").asText());
+        });
+    }
+
+    @Test
+    public void testApplyStructureOverUndefinedBytesReportsNothingReplaced() throws Exception {
+        int txId = program.startTransaction("Add structure");
+        try {
+            ghidra.program.model.data.StructureDataType lone =
+                new ghidra.program.model.data.StructureDataType("lone_t", 0);
+            lone.add(new ghidra.program.model.data.DWordDataType(), "only", null);
+            program.getDataTypeManager().addDataType(lone, null);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "lone_t");
+            args.put("addressOrSymbol", "0x01000c00");
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            String text = ((TextContent) result.content().get(0)).text();
+            assertFalse(text, result.isError());
+            assertFalse(text, text.contains("replaced"));
+        });
+    }
+
+    @Test
+    public void testApplyStructureCapsTheReplacedList() throws Exception {
+        int txId = program.startTransaction("Twelve bytes and a structure over them");
+        try {
+            ghidra.program.model.data.StructureDataType wide =
+                new ghidra.program.model.data.StructureDataType("wide_t", 0);
+            for (int i = 0; i < 3; i++) {
+                wide.add(new ghidra.program.model.data.DWordDataType(), "f" + i, null);
+            }
+            program.getDataTypeManager().addDataType(wide, null);
+            for (int i = 0; i < 12; i++) {
+                program.getListing().createData(addr(0x01000d00L + i),
+                    new ghidra.program.model.data.ByteDataType());
+            }
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "wide_t");
+            args.put("addressOrSymbol", "0x01000d00");
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            String text = ((TextContent) result.content().get(0)).text();
+            assertFalse(text, result.isError());
+            com.fasterxml.jackson.databind.JsonNode json =
+                parseJson(text);
+            assertEquals(10, json.get("replaced").size());
+            assertEquals(12, json.get("replacedCount").asInt());
         });
     }
 }

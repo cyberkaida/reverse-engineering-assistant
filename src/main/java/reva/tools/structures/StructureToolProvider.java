@@ -15,6 +15,9 @@
  */
 package reva.tools.structures;
 
+import java.util.LinkedHashMap;
+import ghidra.program.model.listing.DataIterator;
+import ghidra.program.model.symbol.Symbol;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -46,6 +49,9 @@ import reva.util.TypeArchives;
  * Provides tools to create, modify, and apply structures in Ghidra programs.
  */
 public class StructureToolProvider extends AbstractToolProvider {
+    /** Most replaced data items apply-structure lists in its result. */
+    private static final int MAX_REPLACED_LISTED = 10;
+
     /**
      * Constructor
      * @param server The MCP server
@@ -431,6 +437,8 @@ public class StructureToolProvider extends AbstractToolProvider {
                     Listing listing = program.getListing();
 
                     Address end = address.add(Math.max(1, dt.getLength()) - 1);
+                    List<Map<String, Object>> replaced = new ArrayList<>();
+                    int replacedCount = 0;
                     if (clearExisting) {
                         // Clear every data item the structure will cover, not only
                         // the one at its first byte. Code is never cleared here.
@@ -449,6 +457,24 @@ public class StructureToolProvider extends AbstractToolProvider {
                         }
                         Data containing = listing.getDataContaining(address);
                         Address clearFrom = containing != null ? containing.getMinAddress() : address;
+                        // Record what is about to go: the result is the only trace of it.
+                        DataIterator doomed =
+                            listing.getDefinedData(new AddressSet(clearFrom, end), true);
+                        while (doomed.hasNext()) {
+                            Data old = doomed.next();
+                            replacedCount++;
+                            if (replaced.size() < MAX_REPLACED_LISTED) {
+                                Map<String, Object> entry = new LinkedHashMap<>();
+                                entry.put("address", AddressUtil.formatAddress(old.getMinAddress()));
+                                entry.put("dataType", old.getDataType().getDisplayName());
+                                Symbol label =
+                                    program.getSymbolTable().getPrimarySymbol(old.getMinAddress());
+                                if (label != null && !label.isDynamic()) {
+                                    entry.put("label", label.getName());
+                                }
+                                replaced.add(entry);
+                            }
+                        }
                         listing.clearCodeUnits(clearFrom, end, false);
                     }
 
@@ -472,6 +498,13 @@ public class StructureToolProvider extends AbstractToolProvider {
                     result.put("address", AddressUtil.formatAddress(address));
                     result.put("structureName", dt.getName());
                     result.put("size", data.getLength());
+                    if (replacedCount > 0) {
+                        // Data items this call cleared to make room (first few when many)
+                        result.put("replaced", replaced);
+                        if (replacedCount > replaced.size()) {
+                            result.put("replacedCount", replacedCount);
+                        }
+                    }
 
                     return createJsonResult(result);
 

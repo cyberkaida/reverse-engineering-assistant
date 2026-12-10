@@ -25,6 +25,10 @@ import ghidra.app.util.cparser.C.CParser;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.data.*;
 import ghidra.program.model.listing.Data;
+import ghidra.program.model.address.AddressSet;
+import ghidra.program.model.listing.Instruction;
+import ghidra.program.model.listing.InstructionIterator;
+import ghidra.program.model.util.CodeUnitInsertionException;
 import ghidra.program.model.listing.Listing;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.Memory;
@@ -426,16 +430,40 @@ public class StructureToolProvider extends AbstractToolProvider {
                 try {
                     Listing listing = program.getListing();
 
+                    Address end = address.add(Math.max(1, dt.getLength()) - 1);
                     if (clearExisting) {
-                        // Clear existing data
-                        Data existingData = listing.getDataAt(address);
-                        if (existingData != null) {
-                            listing.clearCodeUnits(address, address.add(existingData.getLength() - 1), false);
+                        // Clear every data item the structure will cover, not only
+                        // the one at its first byte. Code is never cleared here.
+                        Instruction blocking = listing.getInstructionContaining(address);
+                        if (blocking == null) {
+                            InstructionIterator inRange =
+                                listing.getInstructions(new AddressSet(address, end), true);
+                            blocking = inRange.hasNext() ? inRange.next() : null;
                         }
+                        if (blocking != null) {
+                            program.endTransaction(txId, false);
+                            return createErrorResult("Cannot apply " + dt.getName() + " at " +
+                                AddressUtil.formatAddress(address) + ": it would cover the instruction at " +
+                                AddressUtil.formatAddress(blocking.getAddress()) +
+                                ". apply-structure replaces data only; choose an address range without code.");
+                        }
+                        Data containing = listing.getDataContaining(address);
+                        Address clearFrom = containing != null ? containing.getMinAddress() : address;
+                        listing.clearCodeUnits(clearFrom, end, false);
                     }
 
                     // Create data
-                    Data data = listing.createData(address, dt);
+                    Data data;
+                    try {
+                        data = listing.createData(address, dt);
+                    } catch (CodeUnitInsertionException e) {
+                        if (clearExisting) {
+                            throw e;
+                        }
+                        program.endTransaction(txId, false);
+                        return createErrorResult("Failed to apply structure: " + e.getMessage() +
+                            ". Set clearExisting to true to replace the data there.");
+                    }
 
                     program.endTransaction(txId, true);
 

@@ -528,4 +528,103 @@ public class StructureToolProviderIntegrationTest extends RevaIntegrationTestBas
         }
         return null;
     }
+
+    private ghidra.program.model.address.Address addr(long offset) {
+        return program.getAddressFactory().getDefaultAddressSpace().getAddress(offset);
+    }
+
+    /** An 8-byte structure and two 4-byte data items where it will go. */
+    private void createPairStructureOverTwoDwords(long offset) throws Exception {
+        int txId = program.startTransaction("Set up apply-structure test");
+        try {
+            ghidra.program.model.data.StructureDataType pair =
+                new ghidra.program.model.data.StructureDataType("pair_t", 0);
+            pair.add(new ghidra.program.model.data.DWordDataType(), "first", null);
+            pair.add(new ghidra.program.model.data.DWordDataType(), "second", null);
+            program.getDataTypeManager().addDataType(pair, null);
+            program.getListing().createData(addr(offset), new ghidra.program.model.data.DWordDataType());
+            program.getListing().createData(addr(offset + 4), new ghidra.program.model.data.DWordDataType());
+        } finally {
+            program.endTransaction(txId, true);
+        }
+    }
+
+    @Test
+    public void testApplyStructureClearsEveryItemItCovers() throws Exception {
+        createPairStructureOverTwoDwords(0x01000800L);
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "pair_t");
+            args.put("addressOrSymbol", "0x01000800");
+            args.put("clearExisting", true);
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            assertFalse("apply-structure failed: " + ((TextContent) result.content().get(0)).text(),
+                result.isError());
+            ghidra.program.model.listing.Data data = program.getListing().getDataAt(addr(0x01000800L));
+            assertEquals("pair_t", data.getDataType().getName());
+            assertEquals(8, data.getLength());
+        });
+    }
+
+    @Test
+    public void testApplyStructureKeepsExistingDataWhenNotClearing() throws Exception {
+        createPairStructureOverTwoDwords(0x01000900L);
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "pair_t");
+            args.put("addressOrSymbol", "0x01000900");
+            args.put("clearExisting", false);
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            assertTrue(result.isError());
+            String text = ((TextContent) result.content().get(0)).text();
+            assertTrue(text, text.contains("clearExisting"));
+            assertEquals("dword",
+                program.getListing().getDataAt(addr(0x01000904L)).getDataType().getName());
+        });
+    }
+
+    @Test
+    public void testApplyStructureRefusesToClearInstructions() throws Exception {
+        createPairStructureOverTwoDwords(0x01000a00L);
+        int txId = program.startTransaction("Put an instruction in the way");
+        try {
+            program.getListing().clearCodeUnits(addr(0x01000a04L), addr(0x01000a07L), false);
+            program.getMemory().setBytes(addr(0x01000a04L), new byte[] { (byte) 0xC3 });
+            new ghidra.app.cmd.disassemble.DisassembleCommand(addr(0x01000a04L), null, false)
+                .applyTo(program);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+        assertNotNull("test setup: expected an instruction",
+            program.getListing().getInstructionAt(addr(0x01000a04L)));
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "pair_t");
+            args.put("addressOrSymbol", "0x01000a00");
+            args.put("clearExisting", true);
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            assertTrue(result.isError());
+            String text = ((TextContent) result.content().get(0)).text();
+            assertTrue(text, text.contains("instruction"));
+            assertNotNull("the instruction must survive",
+                program.getListing().getInstructionAt(addr(0x01000a04L)));
+            assertEquals("the data before it must survive", "dword",
+                program.getListing().getDataAt(addr(0x01000a00L)).getDataType().getName());
+        });
+    }
 }

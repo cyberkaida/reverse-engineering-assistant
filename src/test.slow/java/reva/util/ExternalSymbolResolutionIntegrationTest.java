@@ -124,4 +124,42 @@ public class ExternalSymbolResolutionIntegrationTest extends RevaIntegrationTest
             assertTrue(text, text.contains("0x prefix"));
         });
     }
+
+    private String callForText(String tool, Map<String, Object> args) throws Exception {
+        String[] text = new String[1];
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            CallToolResult result = client.callTool(new CallToolRequest(tool, args));
+            text[0] = (result.isError() ? "ERROR: " : "") +
+                ((TextContent) result.content().get(0)).text();
+        });
+        return text[0];
+    }
+
+    /** Recorded failure: find-cross-references to "IsDebuggerPresent" was "Invalid address or symbol". */
+    @Test
+    public void crossReferencesAcceptAnImportName() throws Exception {
+        String text = callForText("find-cross-references",
+            Map.of("programPath", programPath, "location", "IsDebuggerPresent", "direction", "to"));
+
+        assertFalse(text, text.startsWith("ERROR"));
+    }
+
+    /** Recorded failure: resolve-thunk refused the EXTERNAL:... address other tools print. */
+    @Test
+    public void resolveThunkAcceptsAnExternalAddress() throws Exception {
+        String text = callForText("resolve-thunk",
+            Map.of("programPath", programPath, "address", externalAddress.toString()));
+
+        assertFalse(text, text.contains("Invalid address or symbol"));
+    }
+
+    /** Recorded failure: get-referencers-decompiled could not resolve an import name. */
+    @Test
+    public void referencersDecompiledAcceptsAnImportName() throws Exception {
+        String text = callForText("get-referencers-decompiled",
+            Map.of("programPath", programPath, "addressOrSymbol", "IsDebuggerPresent"));
+
+        assertFalse(text, text.contains("Could not resolve address or symbol"));
+    }
 }

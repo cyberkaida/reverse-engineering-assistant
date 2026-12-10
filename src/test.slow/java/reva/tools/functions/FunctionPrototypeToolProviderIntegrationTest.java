@@ -611,4 +611,107 @@ public class FunctionPrototypeToolProviderIntegrationTest extends RevaIntegratio
             }
         });
     }
+
+    /** Custom storage on the stack keeps its offset and takes the new type's size. */
+    @Test
+    public void testWiderTypeOnCustomStackStorage() throws Exception {
+        Address addr = program.getAddressFactory().getDefaultAddressSpace().getAddress(0x01007100);
+
+        int txId = program.startTransaction("Create custom stack storage function");
+        try {
+            Function func = program.getFunctionManager().createFunction("narrow_stack", addr,
+                new AddressSet(addr, addr.add(50)), SourceType.USER_DEFINED);
+            func.setCustomVariableStorage(true);
+            func.replaceParameters(
+                java.util.List.of(new ghidra.program.model.listing.ParameterImpl("c",
+                    new ghidra.program.model.data.CharDataType(),
+                    new ghidra.program.model.listing.VariableStorage(program, 4, 1), program)),
+                Function.FunctionUpdateType.CUSTOM_STORAGE, true, SourceType.USER_DEFINED);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        env.open(program);
+
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+
+                CallToolResult result = client.callTool(new CallToolRequest(
+                    "set-function-prototype",
+                    Map.of(
+                        "programPath", programPath,
+                        "location", "0x01007100",
+                        "signature", "void narrow_stack(char * text)"
+                    )
+                ));
+
+                if (result.isError()) {
+                    fail("Tool should not have errors, but got: " +
+                        ((TextContent) result.content().get(0)).text());
+                }
+
+                Function updated = program.getFunctionManager().getFunctionAt(addr);
+                ghidra.program.model.listing.VariableStorage storage =
+                    updated.getParameters()[0].getVariableStorage();
+                assertTrue(storage.isStackStorage());
+                assertEquals(4, storage.getStackOffset());
+                assertEquals(4, storage.size());
+                assertTrue(updated.hasCustomVariableStorage());
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Narrower types shrink register storage within the same register family. */
+    @Test
+    public void testNarrowerTypesOnCustomStorageFunction() throws Exception {
+        Address addr = program.getAddressFactory().getDefaultAddressSpace().getAddress(0x01007200);
+
+        int txId = program.startTransaction("Create custom storage function");
+        try {
+            Function func = program.getFunctionManager().createFunction("wide", addr,
+                new AddressSet(addr, addr.add(50)), SourceType.USER_DEFINED);
+            func.setCustomVariableStorage(true);
+            func.setReturn(new ghidra.program.model.data.IntegerDataType(),
+                new ghidra.program.model.listing.VariableStorage(program, program.getRegister("EAX")),
+                SourceType.USER_DEFINED);
+            func.replaceParameters(
+                java.util.List.of(new ghidra.program.model.listing.ParameterImpl("n",
+                    new ghidra.program.model.data.IntegerDataType(), program.getRegister("ECX"), program)),
+                Function.FunctionUpdateType.CUSTOM_STORAGE, true, SourceType.USER_DEFINED);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        env.open(program);
+
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+
+                CallToolResult result = client.callTool(new CallToolRequest(
+                    "set-function-prototype",
+                    Map.of(
+                        "programPath", programPath,
+                        "location", "0x01007200",
+                        "signature", "char wide(char c)"
+                    )
+                ));
+
+                if (result.isError()) {
+                    fail("Tool should not have errors, but got: " +
+                        ((TextContent) result.content().get(0)).text());
+                }
+
+                Function updated = program.getFunctionManager().getFunctionAt(addr);
+                assertEquals("CL",
+                    updated.getParameters()[0].getVariableStorage().getRegister().getName());
+                assertEquals("AL", updated.getReturn().getVariableStorage().getRegister().getName());
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
 }

@@ -732,4 +732,37 @@ public class StructureToolProviderIntegrationTest extends RevaIntegrationTestBas
             assertEquals(12, json.get("replacedCount").asInt());
         });
     }
+
+    /** A structure that starts inside a larger data item replaces that item too. */
+    @Test
+    public void testApplyStructureStartingInsideExistingData() throws Exception {
+        createPairStructureOverTwoDwords(0x01000e10L);
+        int txId = program.startTransaction("A qword that reaches into the range");
+        try {
+            program.getListing().clearCodeUnits(addr(0x01000e10L), addr(0x01000e17L), false);
+            program.getListing().createData(addr(0x01000e0cL),
+                new ghidra.program.model.data.QWordDataType());
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            Map<String, Object> args = new HashMap<>();
+            args.put("programPath", programPath);
+            args.put("structureName", "pair_t");
+            args.put("addressOrSymbol", "0x01000e10");
+
+            CallToolResult result = client.callTool(new CallToolRequest("apply-structure", args));
+
+            String text = ((TextContent) result.content().get(0)).text();
+            assertFalse(text, result.isError());
+            assertEquals("pair_t",
+                program.getListing().getDataAt(addr(0x01000e10L)).getDataType().getName());
+            com.fasterxml.jackson.databind.JsonNode replaced = parseJson(text).get("replaced");
+            assertEquals(1, replaced.size());
+            assertEquals("0x01000e0c", replaced.get(0).get("address").asText());
+            assertEquals("qword", replaced.get(0).get("dataType").asText());
+        });
+    }
 }

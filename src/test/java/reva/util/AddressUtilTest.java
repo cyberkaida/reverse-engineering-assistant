@@ -421,4 +421,72 @@ public class AddressUtilTest {
 
         assertEquals(address, result); // Should return first symbol's address
     }
+
+    // -------- bare digits: hex or decimal? --------
+
+    @Test
+    public void testParseAddress_BareDigitsAreAmbiguous() {
+        try {
+            AddressUtil.parseAddress(program, "4213668");
+            fail("expected the address to be refused as ambiguous");
+        } catch (IllegalArgumentException e) {
+            String message = e.getMessage();
+            assertTrue(message, message.contains("Ambiguous address '4213668'"));
+            assertTrue(message, message.contains("0x4213668"));  // read as hex
+            assertTrue(message, message.contains("0x404ba4"));   // read as decimal
+        }
+        verify(addressSpace, never()).getAddress(anyLong());
+    }
+
+    @Test
+    public void testParseAddress_LeadingZeroDigitsAreHex() {
+        when(addressSpace.getAddress(0x00409700L)).thenReturn(address);
+
+        assertEquals(address, AddressUtil.parseAddress(program, "00409700"));
+    }
+
+    @Test
+    public void testParseAddress_BareHexWithLettersIsHex() {
+        when(addressSpace.getAddress(0x4010a0L)).thenReturn(address);
+
+        assertEquals(address, AddressUtil.parseAddress(program, "4010a0"));
+    }
+
+    @Test
+    public void testParseAddress_SingleDigitMeansTheSameEitherWay() {
+        when(addressSpace.getAddress(7L)).thenReturn(address);
+
+        assertEquals(address, AddressUtil.parseAddress(program, "7"));
+    }
+
+    @Test
+    public void testParseAddress_PrefixedDigitsAreHex() {
+        when(addressSpace.getAddress(0x4213668L)).thenReturn(address);
+
+        assertEquals(address, AddressUtil.parseAddress(program, "0x4213668"));
+    }
+
+    @Test
+    public void testIsValidAddress_AmbiguousDigitsAreNotValid() {
+        assertFalse(AddressUtil.isValidAddress(program, "4213668"));
+    }
+
+    @Test
+    public void testResolveAddressOrSymbol_SymbolNamedInDigitsStillResolves() {
+        List<Symbol> symbols = new ArrayList<>();
+        symbols.add(symbol);
+        when(program.getSymbolTable()).thenReturn(symbolTable);
+        when(symbolTable.getLabelOrFunctionSymbols("4213668", null)).thenReturn(symbols);
+        when(symbol.getAddress()).thenReturn(address);
+
+        assertEquals(address, AddressUtil.resolveAddressOrSymbol(program, "4213668"));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void testResolveAddressOrSymbol_BareDigitsAreAmbiguous() {
+        when(program.getSymbolTable()).thenReturn(symbolTable);
+        when(symbolTable.getLabelOrFunctionSymbols("4213668", null)).thenReturn(new ArrayList<>());
+
+        AddressUtil.resolveAddressOrSymbol(program, "4213668");
+    }
 }

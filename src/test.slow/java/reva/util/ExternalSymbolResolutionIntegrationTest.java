@@ -107,4 +107,21 @@ public class ExternalSymbolResolutionIntegrationTest extends RevaIntegrationTest
             }
         });
     }
+
+    /** Digits alone could be hex or decimal; the tool asks instead of guessing. */
+    @Test
+    public void bareDigitAddressIsRefusedWithBothReadings() throws Exception {
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            CallToolResult result = client.callTool(new CallToolRequest(
+                "find-cross-references",
+                Map.of("programPath", programPath, "location", "16789504", "direction", "to")));
+
+            String text = ((TextContent) result.content().get(0)).text();
+            assertTrue(text, result.isError());
+            assertTrue(text, text.contains("Ambiguous address '16789504'"));
+            assertTrue(text, text.contains("0x1003000"));
+            assertTrue(text, text.contains("0x prefix"));
+        });
+    }
 }

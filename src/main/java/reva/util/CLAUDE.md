@@ -65,7 +65,9 @@ String formatted = AddressUtil.formatAddress(address);
 
 // Parse address string (handles "0x" prefix automatically)
 Address addr = AddressUtil.parseAddress(program, "0x404000");
-Address addr2 = AddressUtil.parseAddress(program, "404000"); // Also works
+Address addr2 = AddressUtil.parseAddress(program, "00404000"); // Also works: leading zero or a-f means hex
+// AddressUtil.parseAddress(program, "404000") throws IllegalArgumentException: digits alone
+// could be hex or decimal, and the message gives both readings and asks for the 0x form
 
 // Validate address string
 boolean valid = AddressUtil.isValidAddress(program, addressString);
@@ -704,7 +706,7 @@ if (program == null) {
 Address address = AddressUtil.parseAddress(program, addressString);
 if (address == null) {
     throw new IllegalArgumentException("Invalid address format: " + addressString + 
-        ". Expected format: 0x404000 or 404000");
+        ". Expected format: 0x404000");
 }
 
 // BAD - Direct parsing without validation

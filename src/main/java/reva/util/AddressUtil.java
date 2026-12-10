@@ -58,6 +58,8 @@ public class AddressUtil {
      * @param program The Ghidra program to get the address space from
      * @param addressString The address string to parse (with or without "0x")
      * @return The parsed Address object, or null if parsing fails
+     * @throws IllegalArgumentException when the string is digits alone with no
+     *         leading zero, which could be hex or decimal; the message gives both readings
      */
     public static Address parseAddress(Program program, String addressString) {
         if (addressString == null || addressString.trim().isEmpty()) {
@@ -68,6 +70,23 @@ public class AddressUtil {
         String cleanAddress = addressString.trim();
         if (cleanAddress.toLowerCase().startsWith("0x")) {
             cleanAddress = cleanAddress.substring(2);
+        }
+
+        // Digits alone, as a decimal number is written, could be either base, and
+        // the two readings are different addresses. Refuse instead of guessing:
+        // a wrong guess reads the wrong memory without any sign of it. Digits with
+        // a leading zero are how listings print hex addresses ("00409700").
+        if (cleanAddress.length() == addressString.trim().length() &&
+                cleanAddress.matches("[1-9][0-9]+")) {
+            String asDecimal;
+            try {
+                asDecimal = "0x" + Long.toHexString(Long.parseUnsignedLong(cleanAddress, 10));
+            } catch (NumberFormatException e) {
+                asDecimal = "too large for an address";
+            }
+            throw new IllegalArgumentException("Ambiguous address '" + cleanAddress +
+                "': as hex it is 0x" + cleanAddress + ", as decimal it is " + asDecimal +
+                ". Write the address with a 0x prefix.");
         }
 
         try {
@@ -86,7 +105,11 @@ public class AddressUtil {
      * @return true if the address string can be parsed, false otherwise
      */
     public static boolean isValidAddress(Program program, String addressString) {
-        return parseAddress(program, addressString) != null;
+        try {
+            return parseAddress(program, addressString) != null;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     /**
@@ -97,6 +120,8 @@ public class AddressUtil {
      * @param program The Ghidra program to search in
      * @param addressOrSymbol The address string (with or without "0x") or symbol name
      * @return The resolved Address object, or null if neither symbol nor address is valid
+     * @throws IllegalArgumentException when the string is no symbol and is an
+     *         ambiguous address (see {@link #parseAddress})
      */
     public static Address resolveAddressOrSymbol(Program program, String addressOrSymbol) {
         if (addressOrSymbol == null || addressOrSymbol.trim().isEmpty()) {

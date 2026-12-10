@@ -855,6 +855,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             if (function == null) {
                 return createErrorResult("Function not found: " + functionNameOrAddress + " in program " + program.getName() +
                     "." + AddressUtil.missingDefaultFunctionHint(program, functionNameOrAddress) +
+                    AddressUtil.formerNameHint(program, functionNameOrAddress) +
                     " Tried as address/symbol and function name. If this is an undefined address, ensure it's in executable memory with valid instructions.");
             }
 

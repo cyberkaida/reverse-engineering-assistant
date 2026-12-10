@@ -23,6 +23,7 @@ import ghidra.program.model.listing.Instruction;
 import ghidra.program.model.listing.Listing;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.MemoryBlock;
+import ghidra.program.model.symbol.LabelHistory;
 import ghidra.program.model.symbol.Symbol;
 import ghidra.program.model.symbol.SymbolIterator;
 import ghidra.program.model.symbol.SymbolTable;
@@ -146,6 +147,15 @@ public class AddressUtil {
             return namespaced;
         }
 
+        // A name something used to have, from the program's rename history.
+        List<Address> formerHolders = addressesFormerlyNamed(program, input);
+        if (formerHolders.size() == 1) {
+            return formerHolders.get(0);
+        }
+        if (formerHolders.size() > 1) {
+            return null; // two things had this name; formerNameHint says which
+        }
+
         // A default function name carries its address. After a rename no
         // symbol has that name, but the function it named is still there.
         Address fromDefaultName = defaultFunctionNameAddress(program, input);
@@ -166,6 +176,56 @@ public class AddressUtil {
         // An address with its space spelled out, as tools print external
         // locations ("EXTERNAL:00000012")
         return input.contains(":") ? program.getAddressFactory().getAddress(input) : null;
+    }
+
+    /**
+     * Addresses of the symbols that were once renamed away from {@code name} and
+     * still exist, from Ghidra's label history (it records every rename of a
+     * label or function as "old to new").
+     */
+    public static List<Address> addressesFormerlyNamed(Program program, String name) {
+        List<Address> addresses = new java.util.ArrayList<>();
+        if (name == null || name.isBlank()) {
+            return addresses;
+        }
+        String prefix = name.trim() + RENAME_SEPARATOR;
+        SymbolTable symbolTable = program.getSymbolTable();
+        java.util.Iterator<LabelHistory> history = symbolTable.getLabelHistory();
+        while (history != null && history.hasNext()) {
+            LabelHistory record = history.next();
+            if (record.getActionID() != LabelHistory.RENAME ||
+                    !record.getLabelString().startsWith(prefix)) {
+                continue;
+            }
+            Address address = record.getAddress();
+            if (!addresses.contains(address) && symbolTable.getPrimarySymbol(address) != null) {
+                addresses.add(address);
+            }
+        }
+        return addresses;
+    }
+
+    /** How a rename record's label string joins the old and the new name. */
+    private static final String RENAME_SEPARATOR = " to ";
+
+    /**
+     * For a "not found" error on a name that several things used to have: where
+     * each is now. Empty when the name has no such history.
+     */
+    public static String formerNameHint(Program program, String name) {
+        List<Address> holders = addressesFormerlyNamed(program, name);
+        if (holders.size() < 2) {
+            return "";
+        }
+        StringBuilder hint = new StringBuilder(" The name " + name.trim() +
+            " was used earlier by more than one symbol, each renamed since:");
+        for (int i = 0; i < holders.size(); i++) {
+            Address address = holders.get(i);
+            hint.append(i == 0 ? " " : ", ")
+                .append(program.getSymbolTable().getPrimarySymbol(address).getName())
+                .append(" (").append(formatAddress(address)).append(")");
+        }
+        return hint.append(". Use the current name or the address.").toString();
     }
 
     /** Ghidra's default function names: FUN_00401000, thunk_FUN_00401000. */

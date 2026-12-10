@@ -802,7 +802,8 @@ public abstract class AbstractToolProvider implements ToolProvider {
         String addressString = getString(args, addressKey);
         Address address = AddressUtil.resolveAddressOrSymbol(program, addressString);
         if (address == null) {
-            throw new IllegalArgumentException("Invalid address or symbol: " + addressString);
+            throw new IllegalArgumentException("Invalid address or symbol: " + addressString + "." +
+                AddressUtil.formerNameHint(program, addressString));
         }
         return address;
     }
@@ -870,7 +871,8 @@ public abstract class AbstractToolProvider implements ToolProvider {
 
         if (function == null) {
             throw new IllegalArgumentException("Function not found: " + functionNameOrAddress + "." +
-                AddressUtil.missingDefaultFunctionHint(program, functionNameOrAddress));
+                AddressUtil.missingDefaultFunctionHint(program, functionNameOrAddress) +
+                AddressUtil.formerNameHint(program, functionNameOrAddress));
         }
 
         return function;

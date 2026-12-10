@@ -154,6 +154,7 @@ public class AddressUtil {
         List<Address> formerHolders = LOOKS_LIKE_ADDRESS.matcher(input).matches()
             ? List.of() : addressesFormerlyNamed(program, input);
         if (formerHolders.size() == 1) {
+            noteStaleName(program, input, formerHolders.get(0));
             return formerHolders.get(0);
         }
         if (formerHolders.size() > 1) {
@@ -164,8 +165,11 @@ public class AddressUtil {
         // symbol has that name, but the function it named is still there.
         Address fromDefaultName = defaultFunctionNameAddress(program, input);
         if (fromDefaultName != null) {
-            return program.getFunctionManager().getFunctionAt(fromDefaultName) != null
-                ? fromDefaultName : null;
+            if (program.getFunctionManager().getFunctionAt(fromDefaultName) == null) {
+                return null;
+            }
+            noteStaleName(program, input, fromDefaultName);
+            return fromDefaultName;
         }
         if (DEFAULT_FUNCTION_NAME.matcher(input).matches()) {
             return null;
@@ -180,6 +184,39 @@ public class AddressUtil {
         // An address with its space spelled out, as tools print external
         // locations ("EXTERNAL:00000012")
         return input.contains(":") ? program.getAddressFactory().getAddress(input) : null;
+    }
+
+    /**
+     * A name that resolved although nothing has it now: what was asked for, the
+     * current name of what it resolved to, and where that is.
+     */
+    public record StaleName(String asked, String nowNamed, String address) {}
+
+    /**
+     * Stale names resolved on this thread since the last {@link #takeStaleNames}.
+     * The tool wrapper drains it around each call and puts the names in the
+     * result, so a model that used an old name is told the current one.
+     */
+    private static final ThreadLocal<List<StaleName>> STALE_NAMES =
+        ThreadLocal.withInitial(java.util.ArrayList::new);
+
+    private static void noteStaleName(Program program, String asked, Address address) {
+        Symbol current = program.getSymbolTable().getPrimarySymbol(address);
+        if (current == null || current.getName().equals(asked)) {
+            return;
+        }
+        StaleName note = new StaleName(asked, current.getName(), formatAddress(address));
+        List<StaleName> notes = STALE_NAMES.get();
+        if (!notes.contains(note)) {
+            notes.add(note);
+        }
+    }
+
+    /** The stale names resolved on this thread since the last call, which it clears. */
+    public static List<StaleName> takeStaleNames() {
+        List<StaleName> notes = new java.util.ArrayList<>(STALE_NAMES.get());
+        STALE_NAMES.get().clear();
+        return notes;
     }
 
     /**

@@ -92,8 +92,9 @@ public class NameHistoryIntegrationTest extends RevaIntegrationTestBase {
             Map<String, Object> args = new HashMap<>(extra);
             args.put("programPath", programPath);
             CallToolResult result = client.callTool(new CallToolRequest(tool, args));
-            text[0] = (Boolean.TRUE.equals(result.isError()) ? "ERROR: " : "") +
-                ((TextContent) result.content().get(0)).text();
+            StringBuilder all = new StringBuilder(Boolean.TRUE.equals(result.isError()) ? "ERROR: " : "");
+            result.content().forEach(block -> all.append(((TextContent) block).text()).append('\n'));
+            text[0] = all.toString().trim();
         });
         return text[0];
     }
@@ -173,5 +174,80 @@ public class NameHistoryIntegrationTest extends RevaIntegrationTestBase {
         functionRenamedThrough(0x01000300, "parse_config", "load_settings");
 
         assertNull(AddressUtil.resolveAddressOrSymbol(program, "never_a_name"));
+    }
+
+    // -------- the result says the name is no longer current --------
+
+    private static com.fasterxml.jackson.databind.JsonNode json(String text) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(text);
+    }
+
+    @Test
+    public void resultNamesTheCurrentNameWhenAFormerNameWasUsed() throws Exception {
+        functionRenamedThrough(0x01000300, "parse_config", "load_settings");
+
+        String text = call("get-decompilation", Map.of("functionNameOrAddress", "parse_config"));
+
+        assertFalse(text, text.startsWith("ERROR"));
+        com.fasterxml.jackson.databind.JsonNode renamed = json(text).get("renamed");
+        assertNotNull("result should say the name is stale: " + text, renamed);
+        assertEquals(1, renamed.size());
+        assertEquals("parse_config", renamed.get(0).get("asked").asText());
+        assertEquals("load_settings", renamed.get(0).get("nowNamed").asText());
+        assertEquals("0x01000300", renamed.get(0).get("address").asText());
+    }
+
+    @Test
+    public void resultNamesTheCurrentNameWhenAStaleDefaultNameWasUsed() throws Exception {
+        inTransaction(() -> {
+            Address entry = addr(0x01000500);
+            program.getMemory().setBytes(entry, CODE);
+            new DisassembleCommand(entry, null, true).applyTo(program);
+            program.getFunctionManager().createFunction("made_with_a_name", entry,
+                new AddressSet(entry, entry.add(CODE.length - 1)), SourceType.USER_DEFINED);
+        });
+
+        String text = call("find-cross-references",
+            Map.of("location", "FUN_01000500", "direction", "to"));
+
+        assertFalse(text, text.startsWith("ERROR"));
+        com.fasterxml.jackson.databind.JsonNode renamed = json(text).get("renamed");
+        assertNotNull(text, renamed);
+        assertEquals("FUN_01000500", renamed.get(0).get("asked").asText());
+        assertEquals("made_with_a_name", renamed.get(0).get("nowNamed").asText());
+    }
+
+    @Test
+    public void resultSaysNothingWhenTheCurrentNameWasUsed() throws Exception {
+        functionRenamedThrough(0x01000300, "parse_config", "load_settings");
+
+        String byName = call("get-decompilation", Map.of("functionNameOrAddress", "load_settings"));
+        String byAddress = call("get-decompilation", Map.of("functionNameOrAddress", "0x01000300"));
+
+        assertFalse(byName, json(byName).has("renamed"));
+        assertFalse(byAddress, json(byAddress).has("renamed"));
+    }
+
+    @Test
+    public void aNoteFromOneCallDoesNotLeakIntoTheNext() throws Exception {
+        functionRenamedThrough(0x01000300, "parse_config", "load_settings");
+
+        call("get-decompilation", Map.of("functionNameOrAddress", "parse_config"));
+        String next = call("get-decompilation", Map.of("functionNameOrAddress", "load_settings"));
+
+        assertFalse(next, json(next).has("renamed"));
+    }
+
+    @Test
+    public void anErrorAfterResolvingAFormerNameStillSaysTheCurrentName() throws Exception {
+        functionRenamedThrough(0x01000300, "parse_config", "load_settings");
+
+        // No decompilation was read first, so the edit is refused; the model
+        // should still learn the name it used is stale.
+        String text = call("rename-variables",
+            Map.of("functionNameOrAddress", "parse_config", "variableMappings", Map.of("a", "b")));
+
+        assertTrue(text, text.startsWith("ERROR"));
+        assertTrue(text, text.contains("parse_config is now named load_settings"));
     }
 }

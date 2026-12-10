@@ -232,6 +232,43 @@ public abstract class AbstractToolProvider implements ToolProvider {
     }
 
     /**
+     * Tell the caller about names it used that are no longer current.
+     *
+     * A model keeps using the name it read before a rename, while decompilation
+     * and cross references now show the new one. A successful JSON object result
+     * gains a {@code renamed} array of {asked, nowNamed, address}; any other
+     * result gains a text block saying the same.
+     */
+    static McpSchema.CallToolResult withStaleNames(McpSchema.CallToolResult result,
+            List<AddressUtil.StaleName> staleNames) {
+        if (result == null || staleNames.isEmpty()) {
+            return result;
+        }
+        List<McpSchema.Content> content = new java.util.ArrayList<>(result.content());
+        boolean isError = Boolean.TRUE.equals(result.isError());
+        if (!isError && !content.isEmpty() && content.get(0) instanceof TextContent first) {
+            try {
+                com.fasterxml.jackson.databind.JsonNode parsed = JSON.readTree(first.text());
+                if (parsed != null && parsed.isObject() && !parsed.has("renamed")) {
+                    ((com.fasterxml.jackson.databind.node.ObjectNode) parsed)
+                        .set("renamed", JSON.valueToTree(staleNames));
+                    content.set(0, new TextContent(JSON.writeValueAsString(parsed)));
+                    return McpSchema.CallToolResult.builder().content(content).isError(false).build();
+                }
+            } catch (JsonProcessingException e) {
+                // not JSON: fall through to a text note
+            }
+        }
+        StringBuilder note = new StringBuilder("Note:");
+        for (AddressUtil.StaleName stale : staleNames) {
+            note.append(" ").append(stale.asked()).append(" is now named ").append(stale.nowNamed())
+                .append(" (").append(stale.address()).append(").");
+        }
+        content.add(new TextContent(note.toString()));
+        return McpSchema.CallToolResult.builder().content(content).isError(isError).build();
+    }
+
+    /**
      * Register a tool with the MCP server
      * @param tool The tool to register
      * @param handler The handler function for the tool
@@ -251,7 +288,9 @@ public abstract class AbstractToolProvider implements ToolProvider {
                     requestId, tool.name()));
 
                 try {
-                    McpSchema.CallToolResult result = handler.apply(exchange, request);
+                    AddressUtil.takeStaleNames(); // nothing left over from an earlier call
+                    McpSchema.CallToolResult result =
+                        withStaleNames(handler.apply(exchange, request), AddressUtil.takeStaleNames());
 
                     // Log response
                     long durationMs = System.currentTimeMillis() - startTime;
@@ -268,19 +307,20 @@ public abstract class AbstractToolProvider implements ToolProvider {
                     RevaToolLogger.logError(tool.name(), requestId, durationMs, e.getMessage());
                     Msg.debug(AbstractToolProvider.class, String.format("[ReVa:%s] Tool error: %s - %s (%dms)",
                         requestId, tool.name(), e.getMessage(), durationMs));
-                    return createErrorResult(e.getMessage());
+                    return withStaleNames(createErrorResult(e.getMessage()), AddressUtil.takeStaleNames());
                 } catch (ProgramValidationException e) {
                     long durationMs = System.currentTimeMillis() - startTime;
                     RevaToolLogger.logError(tool.name(), requestId, durationMs, e.getMessage());
                     Msg.debug(AbstractToolProvider.class, String.format("[ReVa:%s] Tool error: %s - %s (%dms)",
                         requestId, tool.name(), e.getMessage(), durationMs));
-                    return createErrorResult(e.getMessage());
+                    return withStaleNames(createErrorResult(e.getMessage()), AddressUtil.takeStaleNames());
                 } catch (Exception e) {
                     long durationMs = System.currentTimeMillis() - startTime;
                     RevaToolLogger.logError(tool.name(), requestId, durationMs, e.getMessage());
                     Msg.error(AbstractToolProvider.class, String.format("[ReVa:%s] Tool failed: %s (%dms)",
                         requestId, tool.name(), durationMs), e);
-                    return createErrorResult("Tool execution failed: " + e.getMessage());
+                    return withStaleNames(createErrorResult("Tool execution failed: " + e.getMessage()),
+                        AddressUtil.takeStaleNames());
                 }
             };
 

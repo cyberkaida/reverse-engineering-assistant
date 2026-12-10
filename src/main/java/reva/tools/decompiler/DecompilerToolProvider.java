@@ -434,6 +434,59 @@ public class DecompilerToolProvider extends AbstractToolProvider {
      * @param toolName The name of the tool (for logging)
      * @return The number of variables successfully changed
      */
+    /** Most variable names an edit result or error lists. */
+    private static final int MAX_VARIABLE_NAMES_LISTED = 60;
+
+    /** Names of the function's variables as the decompiler shows them, locals then globals. */
+    private static List<String> variableNames(HighFunction highFunction) {
+        Set<String> names = new java.util.LinkedHashSet<>();
+        highFunction.getLocalSymbolMap().getSymbols().forEachRemaining(s -> names.add(s.getName()));
+        highFunction.getGlobalSymbolMap().getSymbols().forEachRemaining(s -> names.add(s.getName()));
+        return new ArrayList<>(names);
+    }
+
+    /** The requested names that are not variables of the function, in request order. */
+    private static List<String> namesNotFound(Map<String, String> mappings, List<String> existing) {
+        List<String> notFound = new ArrayList<>();
+        for (String requested : mappings.keySet()) {
+            if (!existing.contains(requested)) {
+                notFound.add(requested);
+            }
+        }
+        return notFound;
+    }
+
+    /** "a, b, c" for an error message, cut off after {@link #MAX_VARIABLE_NAMES_LISTED}. */
+    private static String listNames(List<String> names) {
+        if (names.size() <= MAX_VARIABLE_NAMES_LISTED) {
+            return String.join(", ", names);
+        }
+        return String.join(", ", names.subList(0, MAX_VARIABLE_NAMES_LISTED)) +
+            " (and " + (names.size() - MAX_VARIABLE_NAMES_LISTED) + " more)";
+    }
+
+    /**
+     * Add to an edit result the requested names that matched no variable and the
+     * variables the function has now. Nothing is added when every name matched.
+     */
+    private static void putUnmatchedNames(Map<String, Object> resultData, List<String> notFound,
+            List<String> currentNames) {
+        if (notFound.isEmpty()) {
+            return;
+        }
+        resultData.put("notFound", notFound);
+        putVariables(resultData, currentNames);
+    }
+
+    private static void putVariables(Map<String, Object> resultData, List<String> currentNames) {
+        boolean cut = currentNames.size() > MAX_VARIABLE_NAMES_LISTED;
+        resultData.put("variables", cut
+            ? new ArrayList<>(currentNames.subList(0, MAX_VARIABLE_NAMES_LISTED)) : currentNames);
+        if (cut) {
+            resultData.put("variableCount", currentNames.size());
+        }
+    }
+
     private int processVariableDataTypeChanges(
             HighFunction highFunction,
             Map<String, String> mappings,
@@ -1122,6 +1175,10 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 
             String beforeDecompilation;
             int renamedCount = 0;
+            List<String> existingNames = new ArrayList<>();
+            List<String> notFound = new ArrayList<>();
+            List<Map<String, Object>> failed = new ArrayList<>();
+            Map<String, String> applied = new HashMap<>();
 
             try {
                 // Decompile the function to get the "before" state
@@ -1141,16 +1198,45 @@ public class DecompilerToolProvider extends AbstractToolProvider {
                 int transactionId = start.id();
                 try {
                     HighFunction highFunction = attempt.results().getHighFunction();
+                    existingNames.addAll(variableNames(highFunction));
+                    notFound.addAll(namesNotFound(mappings, existingNames));
 
                     // Process all variables using helper
                     renamedCount = processAllVariables(highFunction, symbol -> {
-                        String newName = mappings.get(symbol.getName());
-                        if (newName != null) {
-                            HighFunctionDBUtil.updateDBVariable(symbol, newName, null, SourceType.USER_DEFINED);
-                            logInfo(toolName + ": Renamed variable " + symbol.getName() + " to " + newName);
-                            return true;
+                        String oldName = symbol.getName();
+                        String newName = mappings.get(oldName);
+                        if (newName == null || applied.containsKey(oldName)) {
+                            return false;
                         }
-                        return false;
+                        // A name another variable holds is refused here: Ghidra takes
+                        // the call without complaint and the listing does not change.
+                        String reason = null;
+                        if (newName.equals(oldName)) {
+                            reason = "it already has that name";
+                        } else if (applied.containsValue(newName)) {
+                            reason = "the name was given to another variable in this call";
+                        } else if (existingNames.contains(newName) && !mappings.containsKey(newName)) {
+                            reason = "another variable of this function already has that name";
+                        }
+                        if (reason == null) {
+                            try {
+                                HighFunctionDBUtil.updateDBVariable(symbol, newName, null,
+                                    SourceType.USER_DEFINED);
+                            } catch (DuplicateNameException | InvalidInputException e) {
+                                reason = e.getMessage();
+                            }
+                        }
+                        if (reason != null) {
+                            Map<String, Object> failure = new java.util.LinkedHashMap<>();
+                            failure.put("variable", oldName);
+                            failure.put("newName", newName);
+                            failure.put("reason", reason);
+                            failed.add(failure);
+                            return false;
+                        }
+                        applied.put(oldName, newName);
+                        logInfo(toolName + ": Renamed variable " + oldName + " to " + newName);
+                        return true;
                     }, toolName);
 
                     program.endTransaction(transactionId, true);
@@ -1164,7 +1250,24 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             }
 
             if (renamedCount == 0) {
-                return createErrorResult("No matching variables found to rename");
+                if (!failed.isEmpty()) {
+                    StringBuilder message = new StringBuilder("No variables were renamed.");
+                    for (Map<String, Object> failure : failed) {
+                        message.append(" ").append(failure.get("variable")).append(" -> ")
+                            .append(failure.get("newName")).append(": ")
+                            .append(failure.get("reason")).append(".");
+                    }
+                    if (!notFound.isEmpty()) {
+                        message.append(" Not variables of this function: ")
+                            .append(String.join(", ", notFound)).append(".");
+                    }
+                    message.append(" Variables in ").append(function.getName()).append(": ")
+                        .append(listNames(existingNames)).append(".");
+                    return createErrorResult(message.toString());
+                }
+                return createErrorResult("No matching variables found to rename: " +
+                    String.join(", ", notFound) + ". Variables in " + function.getName() + ": " +
+                    listNames(existingNames) + ".");
             }
 
             // Build result and get diff using helper
@@ -1174,6 +1277,17 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             resultData.put("address", AddressUtil.formatAddress(function.getEntryPoint()));
             resultData.put("variablesRenamed", true);
             resultData.put("renamedCount", renamedCount);
+            if (!notFound.isEmpty() || !failed.isEmpty()) {
+                List<String> currentNames = new ArrayList<>();
+                for (String name : existingNames) {
+                    currentNames.add(applied.getOrDefault(name, name));
+                }
+                putUnmatchedNames(resultData, notFound, currentNames);
+                if (!failed.isEmpty()) {
+                    resultData.put("failed", failed);
+                    putVariables(resultData, currentNames);
+                }
+            }
 
             // Get updated decompilation and create diff using helper
             resultData.putAll(getDecompilationDiff(program, function, beforeDecompilation, toolName));
@@ -1268,6 +1382,8 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             String beforeDecompilation;
             List<String> errors = new ArrayList<>();
             int changedCount = 0;
+            List<String> existingNames = new ArrayList<>();
+            List<String> notFound = new ArrayList<>();
 
             try {
                 // Decompile the function to get the "before" state
@@ -1288,6 +1404,8 @@ public class DecompilerToolProvider extends AbstractToolProvider {
                 boolean transactionSuccess = false;
                 try {
                     HighFunction highFunction = attempt.results().getHighFunction();
+                    existingNames.addAll(variableNames(highFunction));
+                    notFound.addAll(namesNotFound(mappings, existingNames));
 
                     // Process all variables - need custom logic here due to error collection
                     changedCount = processVariableDataTypeChanges(
@@ -1305,7 +1423,9 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             }
 
             if (changedCount == 0 && errors.isEmpty()) {
-                return createErrorResult("No matching variables found to change data types");
+                return createErrorResult("No matching variables found to change data types: " +
+                    String.join(", ", notFound) + ". Variables in " + function.getName() + ": " +
+                    listNames(existingNames) + ".");
             }
 
             // Build result and get diff using helper
@@ -1315,6 +1435,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             resultData.put("address", AddressUtil.formatAddress(function.getEntryPoint()));
             resultData.put("dataTypesChanged", changedCount > 0);
             resultData.put("changedCount", changedCount);
+            putUnmatchedNames(resultData, notFound, existingNames);
 
             if (!errors.isEmpty()) {
                 resultData.put("errors", errors);

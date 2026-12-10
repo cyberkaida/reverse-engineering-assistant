@@ -506,4 +506,72 @@ public class FunctionPrototypeToolProviderIntegrationTest extends RevaIntegratio
             }
         });
     }
+
+    /**
+     * A function that already uses custom storage (as analysis often leaves it)
+     * holds each parameter and the return value in storage sized for the old
+     * types. A new prototype with wider types must still apply.
+     */
+    @Test
+    public void testWiderTypesOnCustomStorageFunction() throws Exception {
+        Address addr = program.getAddressFactory().getDefaultAddressSpace().getAddress(0x01007000);
+
+        int txId = program.startTransaction("Create custom storage function");
+        try {
+            Function func = program.getFunctionManager().createFunction("narrow", addr,
+                new AddressSet(addr, addr.add(50)), SourceType.USER_DEFINED);
+            func.setCustomVariableStorage(true);
+            ghidra.program.model.lang.Register al = program.getRegister("AL");
+            ghidra.program.model.lang.Register cl = program.getRegister("CL");
+            func.setReturn(new ghidra.program.model.data.CharDataType(),
+                new ghidra.program.model.listing.VariableStorage(program, al), SourceType.USER_DEFINED);
+            func.replaceParameters(
+                java.util.List.of(new ghidra.program.model.listing.ParameterImpl("c",
+                    new ghidra.program.model.data.CharDataType(), cl, program)),
+                Function.FunctionUpdateType.CUSTOM_STORAGE, true, SourceType.USER_DEFINED);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+
+        env.open(program);
+
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+
+                CallToolResult result = client.callTool(new CallToolRequest(
+                    "set-function-prototype",
+                    Map.of(
+                        "programPath", programPath,
+                        "location", "0x01007000",
+                        "signature", "unsigned short * download(char * urlParams)"
+                    )
+                ));
+
+                if (result.isError()) {
+                    fail("Tool should not have errors, but got: " +
+                        ((TextContent) result.content().get(0)).text());
+                }
+
+                Function updated = program.getFunctionManager().getFunctionAt(addr);
+                assertEquals("download", updated.getName());
+                assertEquals(4, updated.getReturnType().getLength());
+                Parameter[] params = updated.getParameters();
+                assertEquals(1, params.length);
+                assertEquals("urlParams", params[0].getName());
+                assertEquals(4, params[0].getDataType().getLength());
+                assertEquals("Parameter storage must fit the new type",
+                    4, params[0].getVariableStorage().size());
+                assertEquals("Return storage must fit the new type",
+                    4, updated.getReturn().getVariableStorage().size());
+                assertEquals("Parameter stays in the same register family", "ECX",
+                    params[0].getVariableStorage().getRegister().getName());
+                assertEquals("Return stays in the same register family", "EAX",
+                    updated.getReturn().getVariableStorage().getRegister().getName());
+                assertTrue(updated.hasCustomVariableStorage());
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
 }

@@ -38,6 +38,7 @@ import ghidra.app.util.parser.FunctionSignatureParser;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.address.AddressSet;
 import ghidra.program.model.address.AddressSetView;
+import ghidra.program.model.data.DataType;
 import ghidra.program.model.data.FunctionDefinitionDataType;
 import ghidra.program.model.data.ParameterDefinition;
 import ghidra.program.model.data.ParameterDefinitionImpl;
@@ -51,6 +52,8 @@ import ghidra.program.model.listing.Parameter;
 import ghidra.program.model.listing.ParameterImpl;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.listing.Variable;
+import ghidra.program.model.listing.VariableStorage;
+import ghidra.program.model.lang.Register;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.symbol.Reference;
 import ghidra.program.model.symbol.ReferenceIterator;
@@ -871,6 +874,79 @@ public class FunctionToolProvider extends AbstractToolProvider {
     }
 
     /**
+     * Storage for a variable of {@code type} at the place {@code existing} names.
+     *
+     * Storage that already fits is returned as is. A register becomes the register
+     * of the new size in the same family and at the same low bits (AL to EAX); a
+     * stack slot keeps its offset. Anything else, and a type with no fixed size,
+     * is left unassigned so the update still applies.
+     */
+    static VariableStorage storageForType(Program program, VariableStorage existing, DataType type)
+            throws InvalidInputException {
+        int length = type.getLength();
+        if (existing == null || length <= 0) {
+            return VariableStorage.UNASSIGNED_STORAGE;
+        }
+        if (existing.size() == length) {
+            return existing;
+        }
+        if (existing.isRegisterStorage()) {
+            Register resized = registerOfSize(existing.getRegister(), length);
+            return resized != null ? new VariableStorage(program, resized)
+                : VariableStorage.UNASSIGNED_STORAGE;
+        }
+        if (existing.isStackStorage()) {
+            return new VariableStorage(program, existing.getStackOffset(), length);
+        }
+        return VariableStorage.UNASSIGNED_STORAGE;
+    }
+
+    /**
+     * The register of {@code size} bytes that shares {@code register}'s low bits,
+     * or null when its family has none.
+     */
+    static Register registerOfSize(Register register, int size) {
+        Register base = register.getBaseRegister();
+        int lowBit = register.getLeastSignificantBitInBaseRegister();
+        java.util.ArrayDeque<Register> family = new java.util.ArrayDeque<>();
+        family.add(base);
+        while (!family.isEmpty()) {
+            Register candidate = family.remove();
+            if (candidate.getMinimumByteSize() == size &&
+                    candidate.getLeastSignificantBitInBaseRegister() == lowBit) {
+                return candidate;
+            }
+            family.addAll(candidate.getChildRegisters());
+        }
+        return null;
+    }
+
+    /**
+     * Return storage for {@code type} on a function with custom storage: the
+     * existing location resized, else the calling convention's return location.
+     */
+    static VariableStorage returnStorageForType(Function function, DataType type)
+            throws InvalidInputException {
+        Program program = function.getProgram();
+        if (type.getLength() <= 0 || ghidra.program.model.data.VoidDataType.isVoidDataType(type)) {
+            return VariableStorage.VOID_STORAGE;
+        }
+        VariableStorage existing = function.getReturn().getVariableStorage();
+        if (existing != null && !existing.isVoidStorage() && !existing.isUnassignedStorage()) {
+            VariableStorage resized = storageForType(program, existing, type);
+            if (!resized.isUnassignedStorage()) {
+                return resized;
+            }
+        }
+        ghidra.program.model.lang.PrototypeModel convention = function.getCallingConvention();
+        if (convention == null) {
+            convention = program.getCompilerSpec().getDefaultCallingConvention();
+        }
+        VariableStorage byConvention = convention.getReturnLocation(type, program);
+        return byConvention != null ? byConvention : VariableStorage.UNASSIGNED_STORAGE;
+    }
+
+    /**
      * Check if applying a new signature would require custom storage to be enabled.
      * This is needed when the new signature modifies an auto-parameter's data type.
      *
@@ -1219,11 +1295,14 @@ public class FunctionToolProvider extends AbstractToolProvider {
 
                         // If using custom storage and this parameter index exists, preserve its storage
                         if (function.hasCustomVariableStorage() && i < existingParams.length) {
-                            // Preserve the existing parameter's storage when updating its type
+                            // Keep the parameter where it is, resized to the new type: a
+                            // function that already had custom storage may hold it in
+                            // storage sized for the old type.
                             parameters.add(new ParameterImpl(
                                 paramDef.getName(),
                                 paramDef.getDataType(),
-                                existingParams[i].getVariableStorage(),
+                                storageForType(program, existingParams[i].getVariableStorage(),
+                                    paramDef.getDataType()),
                                 program));
                         } else {
                             // Create parameter without explicit storage (will be auto-assigned)
@@ -1236,7 +1315,15 @@ public class FunctionToolProvider extends AbstractToolProvider {
 
                     // Update the function signature
                     // First update return type separately
-                    function.setReturnType(functionDef.getReturnType(), SourceType.USER_DEFINED);
+                    if (function.hasCustomVariableStorage()) {
+                        // Custom storage does not follow the type: resize the return
+                        // location, or ask the calling convention when there is none.
+                        function.setReturn(functionDef.getReturnType(),
+                            returnStorageForType(function, functionDef.getReturnType()),
+                            SourceType.USER_DEFINED);
+                    } else {
+                        function.setReturnType(functionDef.getReturnType(), SourceType.USER_DEFINED);
+                    }
 
                     // Then update parameters
                     // Use appropriate update type based on whether we're using custom storage

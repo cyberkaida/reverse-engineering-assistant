@@ -489,4 +489,33 @@ public class AddressUtilTest {
 
         AddressUtil.resolveAddressOrSymbol(program, "4213668");
     }
+
+    // -------- rename history is not read for an address --------
+
+    @Test
+    public void testResolveAddressOrSymbol_AddressDoesNotScanRenameHistory() {
+        when(program.getSymbolTable()).thenReturn(symbolTable);
+        when(symbolTable.getLabelOrFunctionSymbols(anyString(), any())).thenReturn(new ArrayList<>());
+        when(addressSpace.getAddress(0x00401000L)).thenReturn(address);
+
+        for (String input : new String[] { "0x00401000", "00401000", "401000" + "", "0X00401000" }) {
+            if (input.equals("401000")) {
+                continue; // bare digits are refused before any lookup matters
+            }
+            assertEquals(input, address, AddressUtil.resolveAddressOrSymbol(program, input));
+        }
+        // The history has one record per symbol ever named: walking it on every
+        // address lookup would cost tens of milliseconds on a large program.
+        verify(symbolTable, never()).getLabelHistory();
+    }
+
+    @Test
+    public void testResolveAddressOrSymbol_NameDoesScanRenameHistory() {
+        when(program.getSymbolTable()).thenReturn(symbolTable);
+        when(symbolTable.getLabelOrFunctionSymbols(anyString(), any())).thenReturn(new ArrayList<>());
+
+        assertNull(AddressUtil.resolveAddressOrSymbol(program, "parse_config"));
+
+        verify(symbolTable).getLabelHistory();
+    }
 }

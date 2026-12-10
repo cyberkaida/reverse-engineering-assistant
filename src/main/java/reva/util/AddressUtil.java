@@ -148,7 +148,11 @@ public class AddressUtil {
         }
 
         // A name something used to have, from the program's rename history.
-        List<Address> formerHolders = addressesFormerlyNamed(program, input);
+        // Not for input written as an address: the history has a record for every
+        // symbol ever named and is walked whole, which a plain address lookup
+        // (most calls) must not pay for.
+        List<Address> formerHolders = LOOKS_LIKE_ADDRESS.matcher(input).matches()
+            ? List.of() : addressesFormerlyNamed(program, input);
         if (formerHolders.size() == 1) {
             return formerHolders.get(0);
         }
@@ -204,6 +208,10 @@ public class AddressUtil {
         }
         return addresses;
     }
+
+    /** Hex with or without 0x, or an address with its space spelled out. */
+    private static final java.util.regex.Pattern LOOKS_LIKE_ADDRESS =
+        java.util.regex.Pattern.compile("(?:0[xX])?[0-9a-fA-F]+|[^:\\s]+:[0-9a-fA-F]+");
 
     /** How a rename record's label string joins the old and the new name. */
     private static final String RENAME_SEPARATOR = " to ";

@@ -869,7 +869,8 @@ public abstract class AbstractToolProvider implements ToolProvider {
         }
 
         if (function == null) {
-            throw new IllegalArgumentException("Function not found: " + functionNameOrAddress);
+            throw new IllegalArgumentException("Function not found: " + functionNameOrAddress + "." +
+                AddressUtil.missingDefaultFunctionHint(program, functionNameOrAddress));
         }
 
         return function;

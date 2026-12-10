@@ -854,7 +854,8 @@ public class DecompilerToolProvider extends AbstractToolProvider {
 
             if (function == null) {
                 return createErrorResult("Function not found: " + functionNameOrAddress + " in program " + program.getName() +
-                    ". Tried as address/symbol and function name. If this is an undefined address, ensure it's in executable memory with valid instructions.");
+                    "." + AddressUtil.missingDefaultFunctionHint(program, functionNameOrAddress) +
+                    " Tried as address/symbol and function name. If this is an undefined address, ensure it's in executable memory with valid instructions.");
             }
 
             // Navigate first so demo viewers see the cursor land on the function before it decompiles.
@@ -1150,7 +1151,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
                         "Variable modifications require a defined function. " +
                         "Use create-function to define it first, then retry the rename.");
                 }
-                return createErrorResult("Function not found: " + e.getMessage() + " in program " + program.getName() +
+                return createErrorResult(e.getMessage() + " Program: " + program.getName() +
                     ". Tried as address/symbol and function name. Check you are not using the mangled name and the namespace is correct.");
             }
 
@@ -1356,7 +1357,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
                         "Variable modifications require a defined function. " +
                         "Use create-function to define it first, then retry the datatype change.");
                 }
-                return createErrorResult("Function not found: " + e.getMessage() + " in program " + program.getName() +
+                return createErrorResult(e.getMessage() + " Program: " + program.getName() +
                     ". Tried as address/symbol and function name. Check you are not using the mangled name and the namespace is correct.");
             }
 
@@ -1982,7 +1983,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
                         "Comments require a defined function. " +
                         "Use create-function to define it first, then retry.");
                 }
-                return createErrorResult("Function not found: " + e.getMessage());
+                return createErrorResult(e.getMessage());
             }
 
             // Validate that the LLM has read the decompilation for this function first
@@ -2131,7 +2132,7 @@ public class DecompilerToolProvider extends AbstractToolProvider {
             try {
                 targetFunction = getFunctionFromArgs(request.arguments(), program, "functionNameOrAddress");
             } catch (IllegalArgumentException e) {
-                return createErrorResult("Function not found: " + e.getMessage() + " in program " + program.getName() +
+                return createErrorResult(e.getMessage() + " Program: " + program.getName() +
                     ". Tried as address/symbol and function name.");
             }
 

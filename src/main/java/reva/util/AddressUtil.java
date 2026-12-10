@@ -146,6 +146,17 @@ public class AddressUtil {
             return namespaced;
         }
 
+        // A default function name carries its address. After a rename no
+        // symbol has that name, but the function it named is still there.
+        Address fromDefaultName = defaultFunctionNameAddress(program, input);
+        if (fromDefaultName != null) {
+            return program.getFunctionManager().getFunctionAt(fromDefaultName) != null
+                ? fromDefaultName : null;
+        }
+        if (DEFAULT_FUNCTION_NAME.matcher(input).matches()) {
+            return null;
+        }
+
         // If not found as a symbol, try to parse as an address
         Address parsed = parseAddress(program, input);
         if (parsed != null) {
@@ -155,6 +166,48 @@ public class AddressUtil {
         // An address with its space spelled out, as tools print external
         // locations ("EXTERNAL:00000012")
         return input.contains(":") ? program.getAddressFactory().getAddress(input) : null;
+    }
+
+    /** Ghidra's default function names: FUN_00401000, thunk_FUN_00401000. */
+    private static final java.util.regex.Pattern DEFAULT_FUNCTION_NAME =
+        java.util.regex.Pattern.compile("(?:thunk_)?FUN_([0-9a-fA-F]+)");
+
+    /**
+     * The address written in a default function name, or null when the string
+     * is not one. Says nothing about whether a function is there.
+     */
+    public static Address defaultFunctionNameAddress(Program program, String name) {
+        if (name == null) {
+            return null;
+        }
+        java.util.regex.Matcher matcher = DEFAULT_FUNCTION_NAME.matcher(name.trim());
+        if (!matcher.matches()) {
+            return null;
+        }
+        try {
+            return program.getAddressFactory().getDefaultAddressSpace()
+                .getAddress(Long.parseUnsignedLong(matcher.group(1), 16));
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * For a "function not found" error on a default function name: what is at
+     * the address the name carries. Empty for any other string.
+     */
+    public static String missingDefaultFunctionHint(Program program, String name) {
+        Address address = defaultFunctionNameAddress(program, name);
+        if (address == null) {
+            return "";
+        }
+        Function containing = program.getFunctionManager().getFunctionContaining(address);
+        if (containing != null) {
+            return " " + formatAddress(address) + " is inside " + containing.getName() + " (entry " +
+                formatAddress(containing.getEntryPoint()) + "), not the start of a function." +
+                " Use that function's name or entry address.";
+        }
+        return " No function starts at " + formatAddress(address) + ".";
     }
 
     /**

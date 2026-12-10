@@ -113,14 +113,35 @@ public class FunctionToolProvider extends AbstractToolProvider {
      * parser treats an unrecognised keyword as part of the return type, so these
      * are removed before parsing and applied to the function afterwards.
      */
-    private static final Pattern CALLING_CONVENTION_KEYWORD =
-        Pattern.compile("\\b__(fastcall|stdcall|cdecl|thiscall)\\b");
+    private static final Pattern CALLING_CONVENTION_KEYWORD = Pattern.compile(
+        "\\b(?:__(?:fastcall|stdcall|cdecl|thiscall)|" +
+        "WINAPIV|WINAPI|CALLBACK|APIENTRY|NTAPI|" +
+        "STDMETHODVCALLTYPE|STDMETHODCALLTYPE|STDAPIVCALLTYPE|STDAPICALLTYPE)\\b");
 
     /**
-     * A signature with its calling-convention keyword removed, plus the keyword.
-     * {@code callingConvention} is null when the signature had none.
+     * Windows header macros that stand for a calling convention, and the
+     * convention each names. Models copy them from documentation
+     * ({@code DWORD WINAPI ThreadProc(LPVOID)}).
      */
-    record CallingConventionSplit(String signature, String callingConvention) {}
+    private static final Map<String, String> CALLING_CONVENTION_MACROS = Map.of(
+        "WINAPI", "__stdcall",
+        "CALLBACK", "__stdcall",
+        "APIENTRY", "__stdcall",
+        "NTAPI", "__stdcall",
+        "STDMETHODCALLTYPE", "__stdcall",
+        "STDAPICALLTYPE", "__stdcall",
+        "WINAPIV", "__cdecl",
+        "STDMETHODVCALLTYPE", "__cdecl",
+        "STDAPIVCALLTYPE", "__cdecl");
+
+    /**
+     * A signature with its calling-convention word removed, plus the convention
+     * it names. {@code callingConvention} is null when the signature had none.
+     * {@code keyword} is the word as written; {@code fromMacro} is true when it
+     * was a Windows macro such as {@code WINAPI} and not a {@code __keyword}.
+     */
+    record CallingConventionSplit(String signature, String callingConvention,
+            String keyword, boolean fromMacro) {}
 
     /**
      * Cache key for similarity search results.
@@ -1071,16 +1092,36 @@ public class FunctionToolProvider extends AbstractToolProvider {
      */
     static CallingConventionSplit splitCallingConvention(String signature) {
         if (signature == null) {
-            return new CallingConventionSplit(null, null);
+            return new CallingConventionSplit(null, null, null, false);
         }
         Matcher matcher = CALLING_CONVENTION_KEYWORD.matcher(signature);
         if (!matcher.find()) {
-            return new CallingConventionSplit(signature, null);
+            return new CallingConventionSplit(signature, null, null, false);
         }
-        String callingConvention = matcher.group();
+        String keyword = matcher.group();
+        String macroConvention = CALLING_CONVENTION_MACROS.get(keyword);
         String stripped = (signature.substring(0, matcher.start()) + " " +
             signature.substring(matcher.end())).replaceAll("\\s+", " ").trim();
-        return new CallingConventionSplit(stripped, callingConvention);
+        return new CallingConventionSplit(stripped,
+            macroConvention != null ? macroConvention : keyword, keyword, macroConvention != null);
+    }
+
+    /**
+     * The convention to set on a function in {@code program} for a split
+     * signature, or null when there is none to set.
+     *
+     * A {@code __keyword} is always applied, so a program that cannot take it
+     * reports that. A macro is applied where the program's compiler has the
+     * convention it names (32- and 64-bit Windows both define {@code __stdcall})
+     * and is otherwise ignored, as the macro itself expands to nothing there.
+     */
+    static String conventionToApply(Program program, CallingConventionSplit split) {
+        String convention = split.callingConvention();
+        if (convention == null || !split.fromMacro()) {
+            return convention;
+        }
+        return program.getFunctionManager().getCallingConventionNames().contains(convention)
+            ? convention : null;
     }
 
     /**
@@ -1114,12 +1155,30 @@ public class FunctionToolProvider extends AbstractToolProvider {
      * point at the custom-type tools, the most common cause.
      */
     static String parseSignatureError(String ghidraMessage) {
+        return parseSignatureError(null, ghidraMessage);
+    }
+
+    /**
+     * As {@link #parseSignatureError(String)}, and for an undefined type also
+     * lists existing types of similar name: the type may be there under another
+     * spelling ({@code _curl} for {@code curl}).
+     */
+    static String parseSignatureError(Program program, String ghidraMessage) {
         String message = ghidraMessage == null ? "" : ghidraMessage;
         String undefinedType = undefinedTypeName(message);
         if (undefinedType != null) {
-            return "Failed to parse function signature: " + message +
+            String text = "Failed to parse function signature: " + message +
                 "\n\nUndefined type '" + undefinedType +
                 "': define it first with parse-c-structure or apply-data-type, or use a basic type.";
+            if (program != null) {
+                List<String> similar = TypeArchives.similarTypeNames(program, undefinedType,
+                    TypeArchives.MAX_SIMILAR_NAMES);
+                if (!similar.isEmpty()) {
+                    text += "\nExisting types with similar names: " + String.join(", ", similar) +
+                        ". Use one of these if it is the type you mean.";
+                }
+            }
+            return text;
         }
         return "Failed to parse function signature: " + message +
             "\n\n(define custom types first with parse-c-structure or apply-data-type)";
@@ -1199,7 +1258,9 @@ public class FunctionToolProvider extends AbstractToolProvider {
                 CallingConventionSplit split = splitCallingConvention(signature);
                 String normalizedSignature =
                     normalizeFunctionSignature(stripTypeQualifiers(split.signature()));
-                String callingConvention = split.callingConvention();
+                String callingConvention = conventionToApply(program, split);
+                String ignoredMacro =
+                    split.fromMacro() && callingConvention == null ? split.keyword() : null;
 
                 // Resolve the address from location
                 Address address = getAddressFromArgs(request, program, "location");
@@ -1236,7 +1297,7 @@ public class FunctionToolProvider extends AbstractToolProvider {
 
                     functionDef = parser.parse(originalSignature, normalizedSignature);
                 } catch (ParseException e) {
-                    return createErrorResult(parseSignatureError(e.getMessage()));
+                    return createErrorResult(parseSignatureError(program, e.getMessage()));
                 } catch (CancelledException e) {
                     return createErrorResult("Function signature parsing was cancelled");
                 }
@@ -1368,6 +1429,12 @@ public class FunctionToolProvider extends AbstractToolProvider {
                     result.put("parsedSignature", functionDef.toString());
                     if (callingConvention != null) {
                         result.put("callingConvention", callingConvention);
+                    }
+                    if (ignoredMacro != null) {
+                        result.put("callingConventionNote", ignoredMacro + " was ignored: this program's " +
+                            "compiler (" + program.getCompilerSpec().getCompilerSpecID() + ", " +
+                            program.getLanguageID() + ") has no " + split.callingConvention() +
+                            ". The function keeps " + function.getCallingConventionName() + ".");
                     }
                     result.put("customStorageEnabled", needsCustomStorage && !wasUsingCustomStorage);
                     result.put("usingCustomStorage", function.hasCustomVariableStorage());

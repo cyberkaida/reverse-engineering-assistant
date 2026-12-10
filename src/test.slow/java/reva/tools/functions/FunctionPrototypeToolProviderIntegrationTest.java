@@ -743,4 +743,55 @@ public class FunctionPrototypeToolProviderIntegrationTest extends RevaIntegratio
             }
         });
     }
+
+    /** Recorded failures: "DWORD WINAPI ..." and "BOOL WINAPI ..." were refused. */
+    @Test
+    public void testWinapiMacroSetsStdcall() throws Exception {
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+                CallToolResult result = client.callTool(new CallToolRequest(
+                    "set-function-prototype",
+                    Map.of("programPath", programPath, "location", "0x01002000",
+                        "signature", "DWORD WINAPI worker_thread(LPVOID param)")));
+                String text = ((TextContent) result.content().get(0)).text();
+                assertFalse(text, result.isError());
+                Function updated = program.getFunctionManager().getFunctionAt(existingFuncAddr);
+                assertEquals("worker_thread", updated.getName());
+                assertEquals("DWORD", updated.getReturnType().getName());
+                assertEquals("__stdcall", updated.getCallingConventionName());
+                assertFalse(text, text.contains("callingConventionNote"));
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
+
+    /** Recorded failure: HINTERNET is in no bundled archive; the error must say what to do. */
+    @Test
+    public void testUndefinedPrototypeTypeListsSimilarTypes() throws Exception {
+        int txId = program.startTransaction("Add a look-alike");
+        try {
+            program.getDataTypeManager().addDataType(
+                new ghidra.program.model.data.StructureDataType("_HINTERNET", 4), null);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+                CallToolResult result = client.callTool(new CallToolRequest(
+                    "set-function-prototype",
+                    Map.of("programPath", programPath, "location", "0x01002000",
+                        "signature", "HINTERNET open_session(int flags)")));
+                String text = ((TextContent) result.content().get(0)).text();
+                assertTrue(text, result.isError());
+                assertTrue(text, text.contains("Undefined type 'HINTERNET'"));
+                assertTrue(text, text.contains("parse-c-structure"));
+                assertTrue(text, text.contains("similar names: _HINTERNET"));
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
 }

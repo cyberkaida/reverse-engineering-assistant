@@ -1,5 +1,8 @@
 package reva.util;
 
+import ghidra.program.model.data.Pointer;
+import ghidra.program.model.data.Array;
+import ghidra.program.model.data.FunctionDefinition;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -79,6 +82,117 @@ public final class TypeArchives {
      */
     public static DataTypeQueryService chooser(DataTypeManager manager) {
         return new ArchiveQueryService(manager, new DataTypeManager[0], false);
+    }
+
+    /** Most names a "similar types" hint lists. */
+    public static final int MAX_SIMILAR_NAMES = 5;
+
+    /** A name shorter than this is matched whole only: "it" is inside thousands of names. */
+    private static final int MIN_CONTAINED_LENGTH = 4;
+
+    /**
+     * Names of existing types that resemble a type name that did not resolve,
+     * best first: the program's own types and the archives that fit it.
+     *
+     * Recovered and extracted types often differ from the name a model writes
+     * only in decoration ({@code _curl}, {@code tagPOINT}, {@code size_t} against
+     * {@code curl}, {@code POINT}, {@code SIZE}). Names are compared without
+     * case, surrounding underscores, a {@code tag} prefix or a {@code _t} suffix;
+     * a longer name that contains the asked one ranks after an equal one.
+     *
+     * @param typeText the unresolved type as written, e.g. {@code "struct curl *"}
+     * @param max most names to return
+     */
+    public static List<String> similarTypeNames(Program program, String typeText, int max) {
+        String base = baseTypeName(typeText);
+        String wanted = comparisonKey(base);
+        if (wanted.isEmpty() || max <= 0) {
+            return List.of();
+        }
+        // name -> score; lower is closer. Program types are scored before the
+        // archives so a program type keeps its place on a tie.
+        Map<String, Integer> scores = new java.util.LinkedHashMap<>();
+        List<DataTypeManager> managers = new ArrayList<>();
+        managers.add(program.getDataTypeManager());
+        managers.addAll(List.of(forProgram(program)));
+        int rank = 0;
+        for (DataTypeManager manager : managers) {
+            List<DataType> types = new ArrayList<>();
+            manager.getAllDataTypes(types);
+            for (DataType dataType : types) {
+                if (dataType instanceof Pointer || dataType instanceof Array ||
+                        dataType instanceof FunctionDefinition) {
+                    continue;
+                }
+                String name = dataType.getName();
+                if (name.equals(base) || scores.containsKey(name)) {
+                    continue;
+                }
+                int score = similarity(wanted, comparisonKey(name));
+                if (score >= 0) {
+                    scores.put(name, score * 2 + rank);
+                }
+            }
+            rank = 1;
+        }
+        List<String> names = new ArrayList<>(scores.keySet());
+        names.sort(Comparator.<String>comparingInt(scores::get).thenComparing(Comparator.naturalOrder()));
+        return names.size() > max ? new ArrayList<>(names.subList(0, max)) : names;
+    }
+
+    /** {@code "struct curl *"} and {@code "curl[4]"} are both about {@code curl}. */
+    private static String baseTypeName(String typeText) {
+        if (typeText == null) {
+            return "";
+        }
+        String text = typeText.replaceAll("\\[[^\\]]*\\]", " ").replace('*', ' ').trim();
+        text = text.replaceFirst("^(?:struct|union|enum|class)\\s+", "");
+        int space = text.lastIndexOf(' ');
+        return space >= 0 ? text.substring(space + 1) : text;
+    }
+
+    private static String comparisonKey(String name) {
+        String key = name.replaceAll("^_+|_+$", "");
+        if (key.length() > 3 && key.startsWith("tag") && Character.isUpperCase(key.charAt(3))) {
+            key = key.substring(3);
+        }
+        key = key.toLowerCase(java.util.Locale.ROOT);
+        if (key.length() > 2 && key.endsWith("_t")) {
+            key = key.substring(0, key.length() - 2);
+        }
+        return key;
+    }
+
+    /** 0 for equal keys, 1 + the extra length when the candidate contains the asked name, else -1. */
+    private static int similarity(String wanted, String candidate) {
+        if (candidate.isEmpty()) {
+            return -1;
+        }
+        if (candidate.equals(wanted)) {
+            return 0;
+        }
+        // Only a candidate that contains the whole asked name: the other way
+        // round ("entry" for "ImportEntry") suggests unrelated types.
+        if (wanted.length() >= MIN_CONTAINED_LENGTH && candidate.contains(wanted)) {
+            return 1 + candidate.length() - wanted.length();
+        }
+        return -1;
+    }
+
+    /**
+     * What to tell a model when a type name did not resolve: existing types of
+     * similar name, if any, and the tool that creates a type.
+     */
+    public static String missingTypeHint(Program program, String typeText) {
+        StringBuilder hint = new StringBuilder();
+        List<String> similar = program == null ? List.of()
+            : similarTypeNames(program, typeText, MAX_SIMILAR_NAMES);
+        if (!similar.isEmpty()) {
+            hint.append(" Existing types with similar names: ").append(String.join(", ", similar))
+                .append(". Use one of these if it is the type you mean.");
+        }
+        hint.append(" If the type does not exist yet, define it with parse-c-structure.");
+        return hint.toString();
     }
 
     /**

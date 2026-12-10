@@ -60,6 +60,7 @@ import ghidra.util.exception.InvalidInputException;
 import ghidra.util.Msg;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
+import reva.util.TypeArchives;
 import reva.decompiler.ConfiguredDecompiler;
 import reva.decompiler.DecompilationCache;
 import reva.decompiler.DecompilationResult;
@@ -491,7 +492,8 @@ public class DecompilerToolProvider extends AbstractToolProvider {
                 symbol.getProgram().getDomainFile().getPathname());
 
             if (newDataType == null) {
-                errors.add("Could not find data type: " + newDataTypeString + " for variable " + varName);
+                errors.add("Could not find data type: " + newDataTypeString + " for variable " + varName +
+                    "." + TypeArchives.missingTypeHint(symbol.getProgram(), newDataTypeString));
                 return false;
             }
 

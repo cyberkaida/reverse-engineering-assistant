@@ -329,4 +329,121 @@ public class FunctionToolProviderPrototypeTest extends RevaHeadlessIntegrationTe
             reva.plugin.RevaProgramManager.unregisterProgram(mockProgram);
         }
     }
+
+    // -------- Windows calling-convention macros --------
+
+    @Test
+    public void windowsMacrosNameTheirConvention() {
+        String[][] cases = {
+            { "DWORD WINAPI worker(LPVOID p)", "DWORD worker(LPVOID p)", "__stdcall" },
+            { "LRESULT CALLBACK wndproc(HWND h)", "LRESULT wndproc(HWND h)", "__stdcall" },
+            { "int APIENTRY entry(void)", "int entry(void)", "__stdcall" },
+            { "NTSTATUS NTAPI native(void)", "NTSTATUS native(void)", "__stdcall" },
+            { "int WINAPIV printer(char * fmt, ...)", "int printer(char * fmt, ...)", "__cdecl" },
+        };
+
+        for (String[] testCase : cases) {
+            CallingConventionSplit split =
+                FunctionToolProvider.splitCallingConvention(testCase[0]);
+            assertEquals(testCase[1], split.signature());
+            assertEquals(testCase[2], split.callingConvention());
+            assertTrue(split.fromMacro());
+        }
+    }
+
+    @Test
+    public void keywordIsNotAMacro() {
+        assertFalse(FunctionToolProvider.splitCallingConvention("int __stdcall f(void)").fromMacro());
+    }
+
+    @Test
+    public void namesContainingMacroWordsAreKept() {
+        CallingConventionSplit split =
+            FunctionToolProvider.splitCallingConvention("int WINAPI_helper(int CALLBACKS)");
+
+        assertEquals("int WINAPI_helper(int CALLBACKS)", split.signature());
+        assertNull(split.callingConvention());
+    }
+
+    private ghidra.program.model.listing.Program programFor(String language, String compiler)
+            throws Exception {
+        ghidra.program.model.lang.Language lang = getLanguageService().getLanguage(
+            new ghidra.program.model.lang.LanguageID(language));
+        return new ghidra.program.database.ProgramDB("cc_" + compiler, lang,
+            lang.getCompilerSpecByID(new ghidra.program.model.lang.CompilerSpecID(compiler)), this);
+    }
+
+    @Test
+    public void macroConventionAppliesOn32And64BitWindows() throws Exception {
+        CallingConventionSplit winapi =
+            FunctionToolProvider.splitCallingConvention("DWORD WINAPI worker(LPVOID p)");
+
+        for (String language : new String[] { "x86:LE:32:default", "x86:LE:64:default" }) {
+            ghidra.program.model.listing.Program windows = programFor(language, "windows");
+            try {
+                assertEquals(language, "__stdcall",
+                    FunctionToolProvider.conventionToApply(windows, winapi));
+            }
+            finally {
+                windows.release(this);
+            }
+        }
+    }
+
+    @Test
+    public void macroIsIgnoredWhereTheProgramHasNoSuchConvention() throws Exception {
+        CallingConventionSplit winapi =
+            FunctionToolProvider.splitCallingConvention("DWORD WINAPI worker(LPVOID p)");
+        // 32-bit x86 gcc has no __stdcall: there the macro expands to nothing
+        ghidra.program.model.listing.Program gcc = programFor("x86:LE:32:default", "gcc");
+        try {
+            assertNull(FunctionToolProvider.conventionToApply(gcc, winapi));
+        }
+        finally {
+            gcc.release(this);
+        }
+    }
+
+    @Test
+    public void explicitKeywordIsNeverSilentlyIgnored() throws Exception {
+        CallingConventionSplit keyword =
+            FunctionToolProvider.splitCallingConvention("int __stdcall f(void)");
+        ghidra.program.model.listing.Program gcc = programFor("x86:LE:32:default", "gcc");
+        try {
+            assertEquals("__stdcall", FunctionToolProvider.conventionToApply(gcc, keyword));
+        }
+        finally {
+            gcc.release(this);
+        }
+    }
+
+    // -------- undefined types: similar names --------
+
+    @Test
+    public void undefinedTypeErrorListsSimilarTypes() throws Exception {
+        int txId = program.startTransaction("Add _curl");
+        try {
+            program.getDataTypeManager().addDataType(
+                new ghidra.program.model.data.StructureDataType("_curl", 4), null);
+        }
+        finally {
+            program.endTransaction(txId, true);
+        }
+
+        String text = FunctionToolProvider.parseSignatureError(program,
+            "Can't resolve datatype: curl *");
+
+        assertTrue(text, text.contains("Undefined type 'curl *'"));
+        assertTrue(text, text.contains("parse-c-structure"));
+        assertTrue(text, text.contains("similar names: _curl"));
+    }
+
+    @Test
+    public void undefinedTypeErrorWithNothingSimilarSaysOnlyHowToCreate() {
+        String text = FunctionToolProvider.parseSignatureError(program,
+            "Can't resolve datatype: Zzqqxxj");
+
+        assertTrue(text, text.contains("parse-c-structure"));
+        assertFalse(text, text.contains("similar names"));
+    }
 }

@@ -35,6 +35,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.Content;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import reva.util.TypeArchives;
 import reva.tools.AbstractToolProvider;
 import reva.tools.ProgramValidationException;
 import reva.util.AddressUtil;
@@ -127,8 +128,9 @@ public class DataToolProvider extends AbstractToolProvider {
                     dataType = DataTypeParserUtil.parseDataTypeObjectFromString(dataTypeString,
                         archiveName, program.getDomainFile().getPathname());
                     if (dataType == null) {
-                        return createErrorResult("Could not find data type: " + dataTypeString +
-                            ". Try using the get-data-type-archives and get-data-types tools to find available data types.");
+                        return createErrorResult("Could not find data type: " + dataTypeString + "." +
+                            TypeArchives.missingTypeHint(program, dataTypeString) +
+                            " get-data-type-archives and get-data-types list the types that exist.");
                     }
                 } catch (Exception e) {
                     return createErrorResult("Error parsing data type: " + e.getMessage() +

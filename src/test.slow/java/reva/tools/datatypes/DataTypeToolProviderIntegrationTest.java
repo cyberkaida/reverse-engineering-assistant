@@ -342,4 +342,43 @@ public class DataTypeToolProviderIntegrationTest extends RevaIntegrationTestBase
         assertEquals(4, program.getListing().getDataAt(
             program.getAddressFactory().getDefaultAddressSpace().getAddress(0x01000800L)).getLength());
     }
+
+    private void addStructure(String name) {
+        int txId = program.startTransaction("Add " + name);
+        try {
+            program.getDataTypeManager().addDataType(
+                new ghidra.program.model.data.StructureDataType(name, 4), null);
+        } finally {
+            program.endTransaction(txId, true);
+        }
+    }
+
+    /** A missing type names look-alikes (extracted types are often "_curl" for "curl"). */
+    @Test
+    public void testMissingTypeErrorsListSimilarTypesAndHowToCreate() throws Exception {
+        addStructure("_curl");
+
+        String applied = callText("apply-data-type",
+            Map.of("programPath", programPath, "addressOrSymbol", "0x01000900",
+                "dataTypeString", "curl"));
+        assertTrue(applied, applied.startsWith("ERROR"));
+        assertTrue(applied, applied.contains("similar names: _curl"));
+        assertTrue(applied, applied.contains("parse-c-structure"));
+
+        String looked = callText("get-data-type-by-string",
+            Map.of("programPath", programPath, "dataTypeString", "curl *"));
+        assertTrue(looked, looked.startsWith("ERROR"));
+        assertTrue(looked, looked.contains("similar names: _curl"));
+        assertTrue(looked, looked.contains("parse-c-structure"));
+    }
+
+    @Test
+    public void testMissingTypeWithNothingSimilarSaysHowToCreate() throws Exception {
+        String text = callText("apply-data-type",
+            Map.of("programPath", programPath, "addressOrSymbol", "0x01000900",
+                "dataTypeString", "Zzqqxxj"));
+        assertTrue(text, text.startsWith("ERROR"));
+        assertFalse(text, text.contains("similar names"));
+        assertTrue(text, text.contains("parse-c-structure"));
+    }
 }

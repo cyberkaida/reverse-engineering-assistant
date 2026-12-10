@@ -29,6 +29,7 @@ import ghidra.program.model.listing.Program;
 import ghidra.util.Msg;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.spec.McpSchema;
+import reva.util.TypeArchives;
 import reva.plugin.RevaProgramManager;
 import reva.tools.AbstractToolProvider;
 import reva.util.DataTypeParserUtil;
@@ -296,7 +297,8 @@ public class DataTypeToolProvider extends AbstractToolProvider {
                 Map<String, Object> result = DataTypeParserUtil.parseDataTypeFromString(dataTypeString, archiveName, programPath);
 
                 if (result == null) {
-                    return createErrorResult("Could not find or parse data type: " + dataTypeString);
+                    return createErrorResult("Could not find or parse data type: " + dataTypeString + "." +
+                        TypeArchives.missingTypeHint(targetProgram, dataTypeString));
                 }
 
                 return createJsonResult(result);

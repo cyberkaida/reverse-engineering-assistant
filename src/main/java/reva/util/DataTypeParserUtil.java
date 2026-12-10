@@ -144,7 +144,7 @@ public class DataTypeParserUtil {
                 // when one is given — otherwise "int *" gets the source
                 // archive's default pointer size instead of the program's.
                 ghidra.util.data.DataTypeParser parser = new ghidra.util.data.DataTypeParser(
-                    dtm, destinationDtm != null ? destinationDtm : dtm, null,
+                    dtm, destinationDtm != null ? destinationDtm : dtm, TypeArchives.chooser(dtm),
                     ghidra.util.data.DataTypeParser.AllowedDataTypes.ALL);
 
                 DataType dt = parser.parse(dataTypeString);
@@ -204,7 +204,7 @@ public class DataTypeParserUtil {
                 // types (pointers, arrays) report the program's layout, not
                 // the source archive's default data organization.
                 ghidra.util.data.DataTypeParser parser = new ghidra.util.data.DataTypeParser(
-                    dtm, destinationDtm != null ? destinationDtm : dtm, null,
+                    dtm, destinationDtm != null ? destinationDtm : dtm, TypeArchives.chooser(dtm),
                     ghidra.util.data.DataTypeParser.AllowedDataTypes.ALL);
 
                 DataType dt = parser.parse(dataTypeString);
@@ -281,6 +281,19 @@ public class DataTypeParserUtil {
                 if (archiveService != null) {
                     // Add standalone data type managers
                     Collections.addAll(managersToSearch, archiveService.getDataTypeManagers());
+                }
+            }
+
+            // Last, the Win32 and C library archives that ship with Ghidra, so
+            // FARPROC, CRITICAL_SECTION, size_t and the like resolve without the
+            // archive being open in a tool (there is no tool when headless).
+            DataTypeManager[] bundled = targetProgram != null
+                ? TypeArchives.forProgram(targetProgram) : TypeArchives.defaults();
+            for (DataTypeManager archive : bundled) {
+                boolean present = managersToSearch.stream()
+                    .anyMatch(existing -> existing.getName().equals(archive.getName()));
+                if (!present) {
+                    managersToSearch.add(archive);
                 }
             }
         }

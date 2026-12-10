@@ -714,4 +714,33 @@ public class FunctionPrototypeToolProviderIntegrationTest extends RevaIntegratio
             }
         });
     }
+
+    /** Recorded failure on older builds: SOCKET and other Win32 typedefs in prototypes. */
+    @Test
+    public void testWindowsTypesInPrototype() throws Exception {
+        String[] signatures = {
+            "HMODULE open_session(SOCKET s, DWORD flags)",
+            "BOOL __stdcall handler(LPVOID param)",
+        };
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+                for (String signature : signatures) {
+                    CallToolResult result = client.callTool(new CallToolRequest(
+                        "set-function-prototype",
+                        Map.of("programPath", programPath, "location", "0x01002000",
+                            "signature", signature)));
+                    if (result.isError()) {
+                        fail(signature + ": " + ((TextContent) result.content().get(0)).text());
+                    }
+                }
+                Function updated = program.getFunctionManager().getFunctionAt(existingFuncAddr);
+                assertEquals("handler", updated.getName());
+                assertEquals("BOOL", updated.getReturnType().getName());
+                assertEquals("__stdcall", updated.getCallingConventionName());
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
 }

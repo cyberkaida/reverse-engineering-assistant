@@ -68,7 +68,17 @@ public final class TypeArchives {
      * does not contain.
      */
     public static DataTypeQueryService queryService(Program program) {
-        return new ArchiveQueryService(program.getDataTypeManager(), forProgram(program));
+        return new ArchiveQueryService(program.getDataTypeManager(), forProgram(program), true);
+    }
+
+    /**
+     * Lookup limited to one manager, for a parser that reads from that manager.
+     * Its only job is to choose when the manager holds several types of the same
+     * name (an archive has both the typedef {@code FARPROC} and a function
+     * definition of that name): without a service the parser gives up.
+     */
+    public static DataTypeQueryService chooser(DataTypeManager manager) {
+        return new ArchiveQueryService(manager, new DataTypeManager[0], false);
     }
 
     /**
@@ -119,15 +129,21 @@ public final class TypeArchives {
     private static final class ArchiveQueryService implements DataTypeQueryService {
         private final DataTypeManager programTypes;
         private final DataTypeManager[] archives;
+        private final boolean listAllTypes;
         private List<DataType> sortedTypes;
 
-        ArchiveQueryService(DataTypeManager programTypes, DataTypeManager[] archives) {
+        ArchiveQueryService(DataTypeManager programTypes, DataTypeManager[] archives,
+                boolean listAllTypes) {
             this.programTypes = programTypes;
             this.archives = archives;
+            this.listAllTypes = listAllTypes;
         }
 
         @Override
         public List<DataType> getSortedDataTypeList() {
+            if (!listAllTypes) {
+                return List.of();
+            }
             if (sortedTypes == null) {
                 List<DataType> types = new ArrayList<>();
                 programTypes.getAllDataTypes(types);
@@ -175,15 +191,25 @@ public final class TypeArchives {
             List<DataType> programMatches = new ArrayList<>();
             programTypes.findDataTypes(filterText, programMatches);
             if (!programMatches.isEmpty()) {
+                // Several of one name: take the same one every time, the type in
+                // the shallowest category (the typedef, not its function definition).
+                programMatches.sort(TYPE_ORDER);
                 return programMatches.get(0);
             }
+            // A name spelled exactly as asked wins over one that differs in case:
+            // SOCKET is the handle type, socket the function.
             String wanted = withoutSpaces(filterText);
+            DataType differsInCase = null;
             for (DataType dataType : getSortedDataTypeList()) {
-                if (withoutSpaces(dataType.getName()).equalsIgnoreCase(wanted)) {
+                String name = withoutSpaces(dataType.getName());
+                if (name.equals(wanted)) {
                     return dataType;
                 }
+                if (differsInCase == null && name.equalsIgnoreCase(wanted)) {
+                    differsInCase = dataType;
+                }
             }
-            return null;
+            return differsInCase;
         }
 
         @Override

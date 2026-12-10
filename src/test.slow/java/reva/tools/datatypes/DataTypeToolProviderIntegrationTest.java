@@ -288,4 +288,58 @@ public class DataTypeToolProviderIntegrationTest extends RevaIntegrationTestBase
             }
         });
     }
+
+    private String callText(String tool, Map<String, Object> args) throws Exception {
+        String[] text = new String[1];
+        withMcpClient(createMcpTransport(), client -> {
+            client.initialize();
+            CallToolResult result = client.callTool(new CallToolRequest(tool, args));
+            text[0] = (result.isError() ? "ERROR: " : "") +
+                ((TextContent) result.content().get(0)).text();
+        });
+        return text[0];
+    }
+
+    /** Recorded failures: standard Windows types were "Could not find or parse data type". */
+    @Test
+    public void testGetDataTypeByStringFindsWindowsTypes() throws Exception {
+        for (String name : new String[] {
+                "FARPROC", "CRITICAL_SECTION", "SECURITY_ATTRIBUTES", "HMODULE", "SOCKET" }) {
+            String text = callText("get-data-type-by-string",
+                Map.of("programPath", programPath, "dataTypeString", name));
+            assertFalse(name + ": " + text, text.startsWith("ERROR"));
+            assertTrue(name + ": " + text, text.contains(name));
+        }
+    }
+
+    @Test
+    public void testApplyDataTypeWithWindowsTypes() throws Exception {
+        long offset = 0x01000400L;
+        for (String name : new String[] { "FARPROC", "CRITICAL_SECTION", "SECURITY_ATTRIBUTES" }) {
+            String address = "0x" + Long.toHexString(offset);
+            String text = callText("apply-data-type",
+                Map.of("programPath", programPath, "addressOrSymbol", address, "dataTypeString", name));
+            assertFalse(name + ": " + text, text.startsWith("ERROR"));
+            ghidra.program.model.listing.Data data = program.getListing().getDataAt(
+                program.getAddressFactory().getDefaultAddressSpace().getAddress(offset));
+            assertNotNull(name + " should be applied at " + address, data);
+            assertEquals(name, data.getDataType().getName());
+            if (name.equals("FARPROC")) {
+                // the typedef (a pointer), not the function definition of the same name
+                assertEquals(4, data.getLength());
+            }
+            offset += 0x100;
+        }
+    }
+
+    /** A pointer to an archive type takes the program's pointer size, not the archive's. */
+    @Test
+    public void testWindowsTypePointerUsesProgramPointerSize() throws Exception {
+        String text = callText("apply-data-type",
+            Map.of("programPath", programPath, "addressOrSymbol", "0x01000800",
+                "dataTypeString", "CRITICAL_SECTION *"));
+        assertFalse(text, text.startsWith("ERROR"));
+        assertEquals(4, program.getListing().getDataAt(
+            program.getAddressFactory().getDefaultAddressSpace().getAddress(0x01000800L)).getLength());
+    }
 }

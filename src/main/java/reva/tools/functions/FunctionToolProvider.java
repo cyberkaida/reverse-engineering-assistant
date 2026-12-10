@@ -1029,6 +1029,24 @@ public class FunctionToolProvider extends AbstractToolProvider {
     }
 
     /**
+     * Drop the C type qualifiers {@code const} and {@code volatile} from a signature.
+     *
+     * Ghidra's data types carry neither, and its signature parser reads the
+     * keyword as part of the type name ("Can't resolve datatype: const char *").
+     * Only whole words are removed, so names such as {@code const_value} stay.
+     */
+    static String stripTypeQualifiers(String signature) {
+        if (signature == null) {
+            return null;
+        }
+        return TYPE_QUALIFIER.matcher(signature).replaceAll("").replaceAll(" {2,}", " ").trim();
+    }
+
+    /** {@code const} or {@code volatile} as a whole word, with the spaces after it. */
+    private static final java.util.regex.Pattern TYPE_QUALIFIER =
+        java.util.regex.Pattern.compile("\\b(?:const|volatile)\\b\\s*");
+
+    /**
      * Parser that stores into the program's own manager but resolves names
      * against the Win32 and C library archives (HANDLE, FILE, size_t, ...).
      * Mirrors {@code StructureToolProvider.newParser} for signature parsing.
@@ -1179,7 +1197,8 @@ public class FunctionToolProvider extends AbstractToolProvider {
 
                 // Normalize signature to handle whitespace issues
                 CallingConventionSplit split = splitCallingConvention(signature);
-                String normalizedSignature = normalizeFunctionSignature(split.signature());
+                String normalizedSignature =
+                    normalizeFunctionSignature(stripTypeQualifiers(split.signature()));
                 String callingConvention = split.callingConvention();
 
                 // Resolve the address from location

@@ -41,6 +41,22 @@ import reva.tools.functions.FunctionToolProvider.CallingConventionSplit;
  */
 public class FunctionToolProviderPrototypeTest extends RevaHeadlessIntegrationTestBase {
 
+    // -------- behaviour 0: C type qualifiers Ghidra has no place for are dropped --------
+
+    @Test
+    public void constAndVolatileAreDropped() {
+        assertEquals("int f(char * s, void *p)",
+            FunctionToolProvider.stripTypeQualifiers("int f(const char * s, const void *p)"));
+        assertEquals("char * g(int x, char * p)",
+            FunctionToolProvider.stripTypeQualifiers("const char * g(volatile int x, char * const p)"));
+    }
+
+    @Test
+    public void namesContainingQualifierWordsAreKept() {
+        String signature = "constant_t f(int const_value, volatile_t v, int nonconst)";
+        assertEquals(signature, FunctionToolProvider.stripTypeQualifiers(signature));
+    }
+
     // -------- behaviour 1: undefined types teach the fix --------
 
     @Test

@@ -574,4 +574,41 @@ public class FunctionPrototypeToolProviderIntegrationTest extends RevaIntegratio
             }
         });
     }
+
+    /**
+     * Models write const-qualified parameters as C does. Ghidra's data types
+     * have no const, so the prototype applies without it.
+     */
+    @Test
+    public void testConstQualifiedParameters() throws Exception {
+        withMcpClient(createMcpTransport(), client -> {
+            try {
+                client.initialize();
+
+                CallToolResult result = client.callTool(new CallToolRequest(
+                    "set-function-prototype",
+                    Map.of(
+                        "programPath", programPath,
+                        "location", "0x01002000",
+                        "signature", "int copy_name(const char * src, const void *buf, const wchar_t * wide)"
+                    )
+                ));
+
+                if (result.isError()) {
+                    fail("Tool should not have errors, but got: " +
+                        ((TextContent) result.content().get(0)).text());
+                }
+
+                Function updated = program.getFunctionManager().getFunctionAt(existingFuncAddr);
+                assertEquals("copy_name", updated.getName());
+                Parameter[] params = updated.getParameters();
+                assertEquals(3, params.length);
+                assertEquals("char *", params[0].getDataType().getDisplayName());
+                assertEquals("void *", params[1].getDataType().getDisplayName());
+                assertEquals("wchar_t *", params[2].getDataType().getDisplayName());
+            } catch (Exception e) {
+                fail("Test failed with exception: " + e.getMessage());
+            }
+        });
+    }
 }

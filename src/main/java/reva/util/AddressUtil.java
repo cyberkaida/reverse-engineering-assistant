@@ -24,7 +24,9 @@ import ghidra.program.model.listing.Listing;
 import ghidra.program.model.listing.Program;
 import ghidra.program.model.mem.MemoryBlock;
 import ghidra.program.model.symbol.Symbol;
+import ghidra.program.model.symbol.SymbolIterator;
 import ghidra.program.model.symbol.SymbolTable;
+import ghidra.program.model.symbol.SymbolType;
 import java.util.List;
 
 /**
@@ -112,8 +114,48 @@ public class AddressUtil {
             return symbols.get(0).getAddress();
         }
 
+        // Imports live in a library namespace (KERNEL32.DLL::IsDebuggerPresent),
+        // which the global lookup above does not see.
+        Address namespaced = resolveInAnyNamespace(symbolTable, input);
+        if (namespaced != null) {
+            return namespaced;
+        }
+
         // If not found as a symbol, try to parse as an address
-        return parseAddress(program, input);
+        Address parsed = parseAddress(program, input);
+        if (parsed != null) {
+            return parsed;
+        }
+
+        // An address with its space spelled out, as tools print external
+        // locations ("EXTERNAL:00000012")
+        return input.contains(":") ? program.getAddressFactory().getAddress(input) : null;
+    }
+
+    /**
+     * The address of a label or function named {@code name} in any namespace,
+     * preferring one in memory over an external location; null when none exists.
+     */
+    private static Address resolveInAnyNamespace(SymbolTable symbolTable, String name) {
+        SymbolIterator symbols = symbolTable.getSymbols(name);
+        if (symbols == null) {
+            return null;
+        }
+        Address external = null;
+        while (symbols.hasNext()) {
+            Symbol symbol = symbols.next();
+            SymbolType type = symbol.getSymbolType();
+            if (type != SymbolType.LABEL && type != SymbolType.FUNCTION) {
+                continue;
+            }
+            if (!symbol.isExternal()) {
+                return symbol.getAddress();
+            }
+            if (external == null) {
+                external = symbol.getAddress();
+            }
+        }
+        return external;
     }
 
     /**

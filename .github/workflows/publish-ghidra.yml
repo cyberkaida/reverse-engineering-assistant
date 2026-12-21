@@ -35,7 +35,7 @@ jobs:
       with:
         gradle-version: "9.8.1"
     - name: Install Ghidra 🐉
-      uses: antoniovazquezblanco/setup-ghidra@v2.3.0
+      uses: antoniovazquezblanco/setup-ghidra@v2.3.2
       with:
         version: ${{ matrix.ghidra-version }}
         auth_token: ${{ secrets.GITHUB_TOKEN }}

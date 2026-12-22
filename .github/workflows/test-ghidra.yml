@@ -2,7 +2,7 @@ name: Test Ghidra 🐉 Extension
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, develop, claude/pensive-clarke-ge3l0s ]
   pull_request:
     branches: [ main, develop ]
 
